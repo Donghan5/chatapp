@@ -1,8 +1,7 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { LocalService } from './local.service';
-import { GoogleService } from './google.service';
 import { JwtService } from '@nestjs/jwt';
-import { CreateUserDto } from 'src/users/dto/create-user.dto';
+import { RegisterDto } from './dto/register.dto';
 import * as bcrypt from 'bcrypt';
 import { UsersService } from 'src/users/users.service';
 
@@ -10,7 +9,6 @@ import { UsersService } from 'src/users/users.service';
 export class AuthService {
   constructor(
     private readonly localService: LocalService,
-    private readonly googleService: GoogleService,
     private readonly jwtService: JwtService,
     private readonly userService: UsersService,
   ) {}
@@ -24,26 +22,6 @@ export class AuthService {
     return user;
   }
 
-  async validateGoogleUser(
-    email: string,
-    firstName: string | undefined,
-    lastName: string | undefined,
-    socialId: string,
-  ) {
-    const user = await this.googleService.validateUser({
-      email,
-      firstName: firstName || '',
-      lastName: lastName || '',
-      socialId,
-    });
-
-    if (!user) {
-      throw new UnauthorizedException('Invalid google user');
-    }
-
-    return user;
-  }
-
   async login(user: any) {
     const payload = { sub: user.id, email: user.email };
     return {
@@ -52,14 +30,21 @@ export class AuthService {
     };
   }
 
-  // post /register using user service (this is to local user or admin(maybe))
-  async register(registerDto: CreateUserDto) {
-    const hashedPassword = await bcrypt.hash(registerDto.passwordHash, 10);
+  async register({ username, email, password }: RegisterDto) {
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      throw new BadRequestException('Password must be at most 72 bytes');
+    }
 
-    return this.userService.createUser({
-      ...registerDto,
-      passwordHash: hashedPassword,
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = await this.userService.createUser({
+      username: username.trim(),
+      email,
+      passwordHash,
       provider: 'local',
+      profileCompleted: false,
     });
+
+    const { passwordHash: storedPasswordHash, ...safeUser } = user;
+    return this.login(safeUser);
   }
 }

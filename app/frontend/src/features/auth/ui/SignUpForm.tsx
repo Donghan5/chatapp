@@ -10,32 +10,27 @@ export const SignUpForm = () => {
 		error
 	} = useAuth();
 	const [email, setEmail] = useState('');
-	const [firstName, setFirstName] = useState('');
-	const [lastName, setLastName] = useState('');
-	const [pass, setPass] = useState('');
+	const [username, setUsername] = useState('');
+	const [password, setPassword] = useState('');
 
 	const handleSubmit = (e: FormEvent) => {
 		e.preventDefault();
 
-		if (!email || !pass || !firstName || !lastName) return;
+		if (!email || !password || !username.trim()) return;
 
 		register({
 			email,
-			pass,
-			firstName,
-			lastName
+			username: username.trim(),
+			password
 		});
 	};
 
 	return (
 		<form onSubmit={handleSubmit} className="flex flex-col gap-4 w-full max-w-sm mx-auto">
-			<div className="flex gap-2">
-				<Input label="First Name" value={firstName} onChange={(e) => setFirstName(e.target.value)} />
-				<Input label="Last Name" value={lastName} onChange={(e) => setLastName(e.target.value)} />
-			</div>
-			<Input label="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
-			<Input label="Password" value={pass} onChange={(e) => setPass(e.target.value)} />
-			
+			<Input id="signup-username" label="Username" autoComplete="username" required maxLength={100} value={username} onChange={(e) => setUsername(e.target.value)} />
+			<Input id="signup-email" label="Email" type="email" autoComplete="email" required maxLength={100} value={email} onChange={(e) => setEmail(e.target.value)} />
+			<Input id="signup-password" label="Password" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+
 			{error && (
 				<div className="p-3 text-sm text-red-600 bg-red-500 rounded-md">{error}</div>
 			)}

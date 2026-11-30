@@ -73,17 +73,11 @@ export const useAuth = () => {
     } catch (err: any) {
       console.error(err);
 
-      const message = err.response?.data?.message || "Registration failed";
-      setError(message);
+      const message = err.response?.data?.message;
+      setError(Array.isArray(message) ? message.join(". ") : message || "Registration failed");
     } finally {
       setIsLoading(false);
     }
-  };
-
-  // For google login, we don't have a form data, we only have a token
-  const loginWithGoogle = async (token: string) => {
-    localStorage.setItem("jwtToken", token);
-    window.location.href = "/dashboard";
   };
 
   const logout = async () => {
@@ -99,7 +93,6 @@ export const useAuth = () => {
   return {
     user,
     login,
-    loginWithGoogle,
     logout,
     isLoading,
     error,

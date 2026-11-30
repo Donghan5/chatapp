@@ -21,7 +21,7 @@ This project is a full-stack chat application featuring a decoupled frontend and
 - **Real-time**: WebSocket (ws / Socket.io)
 - **Database**: PostgreSQL
 - **Message Broker**: Kafka (for scalable message processing)
-- **Authentication**: Google OAuth, JWT
+- **Authentication**: Email/password, JWT
 
 ### Infrastructure
 - **Containerization**: Docker
@@ -107,7 +107,7 @@ make clean
 - **Frontend**: React app initialized with Vite and TailwindCSS.
 - **Backend**: Fastify server setup with TypeScript, basic structure for routes/controllers.
 - **Infrastructure**: Dockerfiles created for both services. Makefile and K8s manifests ready for local deployment.
-- **Dependencies**: Key libraries installed (pg, kafkajs, fastify, react-oauth/google).
+- **Dependencies**: Key libraries installed (pg, kafkajs, fastify).
 
 ## Future Plans
 

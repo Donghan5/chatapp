@@ -1,8 +1,11 @@
+import type { INestApplication } from '@nestjs/common';
+import request from 'supertest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
 describe('AuthController', () => {
+  let app: INestApplication;
   let controller: AuthController;
   let authService: AuthService;
 
@@ -10,7 +13,6 @@ describe('AuthController', () => {
   const mockAuthService = {
     login: jest.fn(),
     validateLocalUser: jest.fn(),
-    validateGoogleUser: jest.fn(),
     register: jest.fn(),
   };
 
@@ -25,11 +27,15 @@ describe('AuthController', () => {
       ],
     }).compile();
 
+    app = module.createNestApplication();
+    app.setGlobalPrefix('api');
+    await app.init();
     controller = module.get<AuthController>(AuthController);
     authService = module.get<AuthService>(AuthService);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await app.close();
     jest.clearAllMocks();
   });
 
@@ -44,7 +50,7 @@ describe('AuthController', () => {
     it('should return access token and user on successful login', async () => {
       const mockUser = { id: 1, email: 'test@example.com' };
       const mockResponse = {
-        access_token: 'jwt-token-here',
+        accessToken: 'jwt-token-here',
         user: mockUser,
       };
 
@@ -74,30 +80,27 @@ describe('AuthController', () => {
     });
   });
 
-  // ============================================
-  // GET /auth/google/callback
-  // ============================================
-  describe('googleAuthRedirect', () => {
-    it('should redirect to frontend with token', async () => {
-      const mockUser = { id: 1, email: 'google@example.com' };
-      const mockToken = 'google-jwt-token';
+  describe('POST /api/auth/register', () => {
+    it('passes validated signup fields to the service and returns the session', async () => {
+      const credentials = { username: 'testuser', email: 'test@example.com', password: 'password' };
+      const session = { accessToken: 'jwt-token', user: { id: 1, email: credentials.email } };
+      mockAuthService.register.mockResolvedValue(session);
 
-      mockAuthService.login.mockResolvedValue({ access_token: mockToken });
+      await request(app.getHttpServer())
+        .post('/api/auth/register')
+        .send({ ...credentials, provider: 'google', profileCompleted: true })
+        .expect(201, session);
 
-      const req = { user: mockUser };
-      const res = {
-        redirect: jest.fn(),
-      };
+      expect(mockAuthService.register).toHaveBeenCalledWith(credentials);
+    });
 
-      // Set env for test
-      process.env.FRONTEND_URL = 'http://localhost:5173';
+    it('returns 400 when the password is missing', async () => {
+      await request(app.getHttpServer())
+        .post('/api/auth/register')
+        .send({ username: 'testuser', email: 'test@example.com' })
+        .expect(400);
 
-      await controller.googleAuthRedirect(req, res as any);
-
-      expect(authService.login).toHaveBeenCalledWith(mockUser);
-      expect(res.redirect).toHaveBeenCalledWith(
-        `http://localhost:5173/login?token=${mockToken}`,
-      );
+      expect(mockAuthService.register).not.toHaveBeenCalled();
     });
   });
 });
