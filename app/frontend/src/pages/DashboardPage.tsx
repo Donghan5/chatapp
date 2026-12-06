@@ -19,6 +19,9 @@ const DashboardPage = () => {
         activeRoomId,
         selectRoom,
         sendMessage,
+        failedSends,
+        retryFailedSend,
+        dismissFailedSend,
         createRoom,
         isLoading: isChatLoading,
         sendTyping,
@@ -120,6 +123,34 @@ const DashboardPage = () => {
                                 {Array.from(typingUsers.values()).join(", ")} typing...
                             </span>
                         </div>
+                        )}
+                        {failedSends.length > 0 && (
+                            <ul role="alert" className="border-t border-red-100 bg-red-50 text-sm">
+                                {failedSends.map((failed) => (
+                                    <li key={failed.clientMessageId} className="flex items-center gap-3 px-4 py-2">
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-gray-800">{failed.content}</p>
+                                            <p className="text-red-600">{failed.error}</p>
+                                        </div>
+                                        {failed.retryable && (
+                                            <button
+                                                type="button"
+                                                onClick={() => retryFailedSend(failed.clientMessageId)}
+                                                className="font-medium text-red-700 hover:underline"
+                                            >
+                                                Send again
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => dismissFailedSend(failed.clientMessageId)}
+                                            className="text-gray-500 hover:underline"
+                                        >
+                                            Discard
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
                         )}
                         <MessageInput
                             onSendMessage={sendMessage}

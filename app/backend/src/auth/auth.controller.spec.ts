@@ -1,10 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
+import type { Server } from 'node:http';
 import request from 'supertest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 
 describe('AuthController', () => {
+  let server: Server;
   let app: INestApplication;
   let controller: AuthController;
   let authService: AuthService;
@@ -30,6 +32,7 @@ describe('AuthController', () => {
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
     await app.init();
+    server = app.getHttpServer<Server>();
     controller = module.get<AuthController>(AuthController);
     authService = module.get<AuthService>(AuthService);
   });
@@ -86,18 +89,18 @@ describe('AuthController', () => {
       const session = { accessToken: 'jwt-token', user: { id: 1, email: credentials.email } };
       mockAuthService.register.mockResolvedValue(session);
 
-      await request(app.getHttpServer())
+      await request(server)
         .post('/api/auth/register')
-        .send({ ...credentials, provider: 'google', profileCompleted: true })
+        .send({ ...credentials, email: `  ${credentials.email}  `, provider: 'google', profileCompleted: true })
         .expect(201, session);
 
       expect(mockAuthService.register).toHaveBeenCalledWith(credentials);
     });
 
-    it('returns 400 when the password is missing', async () => {
-      await request(app.getHttpServer())
+    it.each([undefined, '1234567'])('returns 400 for invalid password %p', async (password) => {
+      await request(server)
         .post('/api/auth/register')
-        .send({ username: 'testuser', email: 'test@example.com' })
+        .send({ username: 'testuser', email: 'test@example.com', password })
         .expect(400);
 
       expect(mockAuthService.register).not.toHaveBeenCalled();

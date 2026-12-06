@@ -26,8 +26,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 	}
 
 	async validate(payload: JwtPayload) {
+		// `sub` carries the numeric user id; convert once at the auth boundary.
 		return {
-			id: payload.sub,
+			id: Number(payload.sub),
 			email: payload.email,
 			role: payload.role || 'user',
 		};

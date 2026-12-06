@@ -31,7 +31,9 @@ export class User {
   @Column({ length: 100, unique: true })
   email: string;
 
-  @Column({ name: 'password_hash', nullable: true })
+  // Never loaded by default, so joined users (message senders, room participants)
+  // cannot leak it. Credential checks must select it explicitly.
+  @Column({ name: 'password_hash', nullable: true, select: false })
   passwordHash: string;
 
   @Column({ length: 50 })

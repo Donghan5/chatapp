@@ -1,4 +1,5 @@
-import { IsEmail, IsNotEmpty, IsString, Matches, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class RegisterDto {
   @IsString()
@@ -6,11 +7,14 @@ export class RegisterDto {
   @MaxLength(100)
   username!: string;
 
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsEmail()
   @MaxLength(100)
   email!: string;
 
   @IsString()
-  @IsNotEmpty()
+  @MinLength(8)
   password!: string;
 }

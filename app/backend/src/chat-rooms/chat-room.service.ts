@@ -25,7 +25,23 @@ export class ChatRoomService {
         private dataSource: DataSource,
     ) { }
 
+    // Membership policy: group rooms are joined only by invitation from a member;
+    // direct-message rooms always hold exactly two people and are reused per pair.
     async createChatRoom(
+        createChatRoomDto: CreateChatRoomDto,
+        creatorId: number,
+    ): Promise<ChatRoom> {
+        if (!createChatRoomDto.isGroup) {
+            const otherUserIds = (createChatRoomDto.inviteUserIds ?? []).filter((id) => id !== creatorId);
+            if (otherUserIds.length !== 1) {
+                throw new BadRequestException('A direct message room needs exactly one other user');
+            }
+            return this.findOrCreateDMRoom(creatorId, otherUserIds[0]);
+        }
+        return this.createRoomWithParticipants(createChatRoomDto, creatorId);
+    }
+
+    private async createRoomWithParticipants(
         createChatRoomDto: CreateChatRoomDto,
         creatorId: number,
     ): Promise<ChatRoom> {
@@ -151,6 +167,24 @@ export class ChatRoomService {
         return roomsWithUnread as unknown as ChatRoom[];
     }
 
+    // Single room membership policy shared by HTTP (messages, room detail, invite)
+    // and Socket.IO (joinRoom, sendMessage, typing, markAsRead).
+    async isRoomMember(userId: number, roomId: number): Promise<boolean> {
+        return this.roomParticipantRepository.exists({ where: { userId, roomId } });
+    }
+
+    // A missing room is also reported as Forbidden so non-members cannot probe room ids.
+    async assertRoomMember(userId: number, roomId: number): Promise<void> {
+        if (!(await this.isRoomMember(userId, roomId))) {
+            throw new ForbiddenException('You are not a member of this room');
+        }
+    }
+
+    async getChatRoomForMember(roomId: number, requesterId: number): Promise<ChatRoom> {
+        await this.assertRoomMember(requesterId, roomId);
+        return this.getChatRoomById(roomId, requesterId);
+    }
+
     async getChatRoomById(roomId: number, requesterId?: number): Promise<ChatRoom> {
         const room = await this.chatRoomRepository.findOne({
             where: { id: roomId },
@@ -175,14 +209,12 @@ export class ChatRoomService {
         await this.roomParticipantRepository.delete({ userId, roomId });
     }
 
-    async joinChatRoom(userId: number, roomId: number): Promise<void> {
-        return this.addParticipantToRoom(userId, roomId);
-    }
-
     async inviteUserToChatRoom(
+        inviterId: number,
         targetUserId: number,
         roomId: number,
     ): Promise<void> {
+        await this.assertRoomMember(inviterId, roomId);
         return this.addParticipantToRoom(targetUserId, roomId);
     }
 
@@ -237,6 +269,9 @@ export class ChatRoomService {
         if (!room) {
             throw new NotFoundException('Chat room not found');
         }
+        if (!room.isGroupChat) {
+            throw new BadRequestException('Direct message rooms cannot take more participants');
+        }
 
         const existingParticipant = await this.roomParticipantRepository.findOne({
             where: { userId, roomId },
@@ -278,8 +313,7 @@ export class ChatRoomService {
         if (!user1 || !user2) {
             throw new NotFoundException('One or both users not found');
         }
-        // Use the createChatRoom method with proper DTO
-        return this.createChatRoom(
+        return this.createRoomWithParticipants(
             {
             name: '', // Will auto-generate from usernames
             isGroup: false,

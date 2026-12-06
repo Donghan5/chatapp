@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { createBroadcastConsumerGroupId } from './chat/chat-events';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -19,7 +20,7 @@ async function bootstrap() {
         brokers: [process.env.KAFKA_BROKERS || 'localhost:9092'],
       },
       consumer: {
-        groupId: 'chat-consumer-group',
+        groupId: createBroadcastConsumerGroupId(),
       },
     },
   });

@@ -1,10 +1,11 @@
-import { IsNotEmpty, IsString, IsNumber } from "class-validator";
+import { IsInt, IsPositive, IsString, Matches } from "class-validator";
 
 export class CreateMessageDto {
     @IsString()
-    @IsNotEmpty()
+    @Matches(/\S/, { message: 'content must not be blank' })
     content!: string;
 
-	@IsNotEmpty()
-	roomId!: number;
+    @IsInt()
+    @IsPositive()
+    roomId!: number;
 }

@@ -4,8 +4,9 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "echo 'just testing' && exit 0",
+    "test": "vitest run",
     "build": "vite build",
+    "typecheck": "tsc --noEmit -p .",
     "start": "vite"
   },
   "keywords": [],
@@ -31,6 +32,7 @@
     "socket.io-client": "^4.8.3",
     "tailwindcss": "^4.1.17",
     "ts-node": "^10.9.2",
-    "vite": "^5.4.0"
+    "vite": "^5.4.0",
+    "vitest": "^2.1.9"
   }
 }

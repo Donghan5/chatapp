@@ -9,6 +9,7 @@ import {
   ParseIntPipe,
   Delete,
   Patch,
+  ValidationPipe,
 } from '@nestjs/common';
 import { ChatRoomService } from './chat-room.service';
 import { CreateChatRoomDto } from './dto/create-chat-room.dto';
@@ -27,14 +28,23 @@ export class ChatRoomsController {
     return this.chatRoomService.createChatRoom(createChatRoomDto, req.user.id);
   }
 
+  // Returns the existing DM room for the pair, or creates one.
+  @Post('dm')
+  findOrCreateDM(
+    @Request() req,
+    @Body('targetUserId', ParseIntPipe) targetUserId: number,
+  ) {
+    return this.chatRoomService.findOrCreateDMRoom(req.user.id, targetUserId);
+  }
+
   @Get('my')
   getMyChatRooms(@Request() req) {
     return this.chatRoomService.getMyChatRooms(req.user.id);
   }
 
   @Get(':id')
-  getChatRoomById(@Param('id', ParseIntPipe) id: number) {
-    return this.chatRoomService.getChatRoomById(id);
+  getChatRoomById(@Request() req, @Param('id', ParseIntPipe) id: number) {
+    return this.chatRoomService.getChatRoomForMember(id, req.user.id);
   }
 
   @Delete(':id')
@@ -60,18 +70,15 @@ export class ChatRoomsController {
     );
   }
 
-  @Post(':id/join')
-  joinChatRoom(@Request() req, @Param('id', ParseIntPipe) id: number) {
-    return this.chatRoomService.joinChatRoom(req.user.id, id);
-  }
-
   @Post(':id/invite')
   inviteUserToChatRoom(
     @Request() req,
     @Param('id', ParseIntPipe) id: number,
-    @Body() inviteUserDto: InviteUserDto,
+    @Body(new ValidationPipe({ whitelist: true, transform: true }))
+    inviteUserDto: InviteUserDto,
   ) {
     return this.chatRoomService.inviteUserToChatRoom(
+      req.user.id,
       inviteUserDto.targetUserId,
       id,
     );

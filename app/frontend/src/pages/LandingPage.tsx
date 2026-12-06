@@ -1,11 +1,8 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 
-interface LandingPageProps {
-  onStart: () => void;
-}
 
-export default function LandingPage({ onStart }: LandingPageProps) {
+export default function LandingPage() {
   const navigate = useNavigate();
   
   const handleStart = () => {

@@ -20,7 +20,7 @@ export class AuthController {
 	}
 
 	@Post('register')
-	async register(@Body(new ValidationPipe({ whitelist: true })) registerDto: RegisterDto) {
+	async register(@Body(new ValidationPipe({ whitelist: true, transform: true })) registerDto: RegisterDto) {
 		return this.authService.register(registerDto);
 	}
 }

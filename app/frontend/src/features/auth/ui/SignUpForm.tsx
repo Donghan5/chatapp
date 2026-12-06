@@ -29,10 +29,11 @@ export const SignUpForm = () => {
 		<form onSubmit={handleSubmit} className="flex flex-col gap-4 w-full max-w-sm mx-auto">
 			<Input id="signup-username" label="Username" autoComplete="username" required maxLength={100} value={username} onChange={(e) => setUsername(e.target.value)} />
 			<Input id="signup-email" label="Email" type="email" autoComplete="email" required maxLength={100} value={email} onChange={(e) => setEmail(e.target.value)} />
-			<Input id="signup-password" label="Password" type="password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+			<Input id="signup-password" label="Password" type="password" autoComplete="new-password" required minLength={8} aria-describedby="signup-password-hint" value={password} onChange={(e) => setPassword(e.target.value)} />
+			<p id="signup-password-hint" className="text-sm text-gray-600">Use at least 8 characters.</p>
 
 			{error && (
-				<div className="p-3 text-sm text-red-600 bg-red-500 rounded-md">{error}</div>
+				<div role="alert" className="p-3 text-sm text-red-600 bg-red-50 rounded-md">{error}</div>
 			)}
 
 			<Button type="submit" size="lg" disabled={isLoading} className="w-full mt-2">

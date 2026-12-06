@@ -1,7 +1,7 @@
-import { IsNotEmpty, IsNumber } from 'class-validator';
+import { IsInt, IsPositive } from 'class-validator';
 
 export class InviteUserDto {
-    @IsNotEmpty()
-    @IsNumber()
+    @IsInt()
+    @IsPositive()
     targetUserId: number;
 }

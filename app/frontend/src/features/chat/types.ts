@@ -36,9 +36,11 @@ export interface Message {
 	fileName?: string;
 	fileType?: string;
 	reactions?: Reaction[];
+	clientMessageId?: string;
 }
 
 export interface SendMessageRequest {
-	roomId: string;
+	// POST /api/messages validates roomId as a positive integer; a string is rejected with 400.
+	roomId: number;
 	content: string;
 }

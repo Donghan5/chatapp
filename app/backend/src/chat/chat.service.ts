@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import Redis from 'ioredis';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -12,7 +12,7 @@ import { Message } from '../messages/entities/message.entity';
 */
 
 @Injectable()
-export class ChatService {
+export class ChatService implements OnModuleDestroy {
   private redisClient: Redis;
 
   constructor(
@@ -27,6 +27,17 @@ export class ChatService {
       host: redisHost,
       port: redisPort,
     });
+  }
+
+  // Close the connection on shutdown; otherwise it keeps the process alive. quit() rejects
+  // when the connection is already closed, which must not abort the rest of the shutdown.
+  async onModuleDestroy() {
+    if (this.redisClient.status === 'end') return;
+    try {
+      await this.redisClient.quit();
+    } catch {
+      this.redisClient.disconnect();
+    }
   }
 
   async addUser(userId: number, socketId: string) {

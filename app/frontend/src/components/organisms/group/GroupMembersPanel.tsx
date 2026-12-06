@@ -43,7 +43,7 @@ export const GroupMembersPanel = ({
 
   const handleAddMember = async (userId: number) => {
     try {
-      await chatApi.addParticipant(room.id, userId);
+      await chatApi.inviteUser(room.id, userId);
       onUpdate();
       setSearchQuery("");
       setSearchResults([]);

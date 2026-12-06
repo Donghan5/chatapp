@@ -1,6 +1,7 @@
-import { Injectable, InternalServerErrorException, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { Injectable, InternalServerErrorException, NotFoundException, ConflictException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, Like } from "typeorm";
+import { matchesNormalizedEmail, normalizeEmail } from "./email";
 import { User } from "./entities/user.entity";
 import { CreateUserDto } from "./dto/create-user.dto";
 import { UpdateProfileDto, UpdateSettingsDto } from "./dto/update-user.dto";
@@ -14,11 +15,20 @@ export class UsersService {
 
 	async createUser(createUserDto: CreateUserDto): Promise<User> {
 		try {
-			const user = this.userRepository.create(createUserDto);
+			const email = normalizeEmail(createUserDto.email);
+			const exists = await this.userRepository.existsBy({ email: matchesNormalizedEmail(email) });
+			if (exists) {
+				throw new ConflictException('Email already exists');
+			}
+
+			const user = this.userRepository.create({ ...createUserDto, email });
 			return await this.userRepository.save(user);
 		} catch (error) {
+			if (error instanceof ConflictException) {
+				throw error;
+			}
 			if (error.code === '23505') {
-				throw new UnauthorizedException('Email already exists');
+				throw new ConflictException('Email already exists');
 			}
 			throw new InternalServerErrorException();
 		}

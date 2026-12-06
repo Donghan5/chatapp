@@ -116,15 +116,14 @@ describe('FriendsService', () => {
         where: { requester: { id: 1 }, status: 'PENDING'},
         relations: ['recipient']
       });
-      expect(result).toEqual(1);
+      expect(result).toEqual(mockRequests);
     });
   });
 
   describe('getMyFriends', () => {
     it('should return accepted friends (user is requester)', async () => {
       const mockFriends = [
-        { id: 1, status: 'ACCEPTED', requester: { id: 2, username: 'friend1'}},
-        { id: 2, status: 'ACCEPTED', requester: { id: 3, username: 'friend2'}}
+        { id: 1, status: 'ACCEPTED', requester: { id: 1 }, recipient: { id: 2, username: 'friend1'}},
       ];
 
       mockFriendRepository.find.mockResolvedValue(mockFriends);
@@ -136,7 +135,7 @@ describe('FriendsService', () => {
 
     it('should return accepted friends (user is recipient', async () => {
       const mockFriends = [
-        { id: 1, status: 'ACCEPTED', requster: { id: 2, username: 'friend1'}, recipient: { id: 1 }}
+        { id: 1, status: 'ACCEPTED', requester: { id: 2, username: 'friend1'}, recipient: { id: 1 }}
       ];
 
       mockFriendRepository.find.mockResolvedValue(mockFriends);
@@ -163,7 +162,7 @@ describe('FriendsService', () => {
       };
       
       mockFriendRepository.findOne.mockResolvedValue(mockRequest);
-      mockFriendRepository.save.mockResolvedValue({ ...mockRequest, status: 'ACCEPTED' });
+      mockFriendRepository.save.mockImplementation((request) => Promise.resolve(request));
     
       const result = await service.updateStatus(1, 1, { status: 'REJECTED' as any });
 
@@ -188,7 +187,7 @@ describe('FriendsService', () => {
 
       await expect(
         service.updateStatus(1, 1, { status: 'ACCEPTED' as any }),
-      ).rejects.toThrow('You can only accept request to you');
+      ).rejects.toThrow('You can only accept requests sent to you');
     });
   });
 

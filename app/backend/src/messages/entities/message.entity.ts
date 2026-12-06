@@ -19,6 +19,11 @@ export enum MessageStatus {
 }
 
 @Entity('messages')
+// Idempotency key for retried sends. Postgres allows many NULLs, so legacy rows
+// and HTTP-created messages without a key are unaffected.
+@Index('uq_messages_sender_client_message_id', ['senderId', 'clientMessageId'], { unique: true })
+// Lets the outbox relay find recent unpublished rows without scanning history.
+@Index('idx_messages_unpublished', ['createdAt'], { where: 'published_at IS NULL' })
 export class Message {
   @PrimaryGeneratedColumn()
   id: number;
@@ -28,6 +33,7 @@ export class Message {
 
   @Index('idx_messages_search', { synchronize: false })
   @Column({
+    name: 'search_vector',
     type: 'tsvector',
     nullable: true,
     select: false,
@@ -52,6 +58,14 @@ export class Message {
 
   @Column()
   roomId: number;
+
+  @Column({ name: 'client_message_id', type: 'uuid', nullable: true })
+  clientMessageId: string | null;
+
+  // Outbox marker: NULL until the created-event reached Kafka. Unpublished rows are
+  // re-published by a retried send or by MessageEventPublisher's relay.
+  @Column({ name: 'published_at', type: 'timestamp', nullable: true })
+  publishedAt: Date | null;
 
   @CreateDateColumn()
   createdAt: Date;

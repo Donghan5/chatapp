@@ -6,17 +6,32 @@ import {
 	WebSocketServer,
 	OnGatewayConnection,
 	OnGatewayDisconnect,
+	WsException,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { ChatService } from './chat.service';
-import { ClientKafka } from '@nestjs/microservices';
 import { WsJwtGuard } from 'src/auth/ws-jwt-guard';
-import { CreateMessageDto } from '../messages/dto/create-messages.dto';
-import { Inject } from '@nestjs/common';
-import { UseGuards } from '@nestjs/common';
+import { HttpException, Logger, UseGuards } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { MessageService } from '../messages/messages.service';
+import { Message } from '../messages/entities/message.entity';
+import { MessageEventPublisher } from './message-event.publisher';
+import { ChatRoomService } from '../chat-rooms/chat-room.service';
+
+const UUID_PATTERN =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DECIMAL_ID_PATTERN = /^[1-9][0-9]*$/;
+
+export type SendMessageAck =
+	| { ok: true; message: Message }
+	// retryable: the request was valid but the save failed; resending with the same
+	// clientMessageId is safe. Rejections (validation, membership) are not retryable.
+	| { ok: false; error: string; retryable: boolean };
+
+export type JoinRoomAck =
+	| { ok: true; roomId: number }
+	| { ok: false; error: string };
 
 @WebSocketGateway({
 	cors: {
@@ -30,13 +45,15 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
 	// Map userId to socketId
 	private connectedUsers = new Map<number, string>();
+	private readonly logger = new Logger(ChatGateway.name);
 
 	constructor(
 		private readonly chatService: ChatService,
-		@Inject('KAFKA_SERVICE') private readonly kafkaClient: ClientKafka,
 		private readonly jwtService: JwtService,
 		private readonly configService: ConfigService,
 		private readonly messagesService: MessageService,
+		private readonly chatRoomService: ChatRoomService,
+		private readonly messageEventPublisher: MessageEventPublisher,
 	) { }
 
 	async handleConnection(client: Socket) {
@@ -69,33 +86,49 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
 	async handleDisconnect(client: Socket) {
 		console.log(`Client ${client.id} disconnecting`);
-		if (client.data.user) {
-			await this.chatService.removeUser(client.data.user.sub);
-		}
-
 		const userId = client.data.user?.sub;
-		if (userId) {
-			this.connectedUsers.delete(userId);
-			this.server.emit('userStatus', { userId, status: 'offline' });
+		if (!userId) return;
+
+		// Presence must be updated even if Redis is down. Nest does not catch errors from
+		// this async hook, so a rejection here would be unhandled and crash the process
+		// (e.g. Redis already closed during shutdown); the stale key expires on its own.
+		this.connectedUsers.delete(userId);
+		this.server.emit('userStatus', { userId, status: 'offline' });
+		try {
+			await this.chatService.removeUser(userId);
+		} catch (error) {
+			this.logger.warn(
+				`Failed to remove socket session for user ${userId}`,
+				error instanceof Error ? error.message : String(error),
+			);
 		}
 	}
 
+	// Acks only after the socket is subscribed, so a client can fetch missed history
+	// afterwards without a gap: anything stored later arrives as a live event.
+	// (Returning `{ event, ... }` would make Nest emit an event instead of acking.)
 	@SubscribeMessage('joinRoom')
-	handleJoinRoom(
+	async handleJoinRoom(
 		@ConnectedSocket() client: Socket,
-		@MessageBody() roomId: number,
-	) {
-		const userId = client.data.user.sub;
-		client.join(`room-${roomId}`);
+		@MessageBody() rawRoomId: unknown,
+	): Promise<JoinRoomAck> {
+		try {
+			const userId = this.getAuthenticatedUserId(client);
+			const roomId = this.parseRoomId(rawRoomId);
+			await this.assertRoomMember(userId, roomId);
 
-		this.server.to(`room-${roomId}`).emit('messagesDelivered', {
-			roomId,
-			deliveredTo: userId,
-		});
+			await client.join(`room-${roomId}`);
 
-		console.log(`Client: ${client.id} joined room ${roomId}`);
+			this.server.to(`room-${roomId}`).emit('messagesDelivered', {
+				roomId,
+				deliveredTo: userId,
+			});
 
-		return { event: 'joinedRoom', roomId };
+			return { ok: true, roomId };
+		} catch (error) {
+			const ack = this.toErrorAck(error);
+			return { ok: false, error: ack.ok ? 'Failed to join room' : ack.error };
+		}
 	}
 
 	@SubscribeMessage('leaveRoom')
@@ -111,35 +144,117 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
 	@UseGuards(WsJwtGuard)
 	@SubscribeMessage('sendMessage')
+	// Order: persist -> publish -> ack. Nothing reaches the room until the row exists,
+	// so every broadcast carries a durable id. Saving synchronously (not through Kafka)
+	// is what makes the ack possible; Kafka then fans the stored message out to every
+	// backend instance (ChatController), which broadcasts to its own sockets.
+	//
+	// Failures are returned in the ack (not thrown) so a client awaiting the ack always
+	// gets an answer it can retry on. Retries reuse clientMessageId and are deduplicated.
 	async handleMessage(
 		@ConnectedSocket() client: Socket,
-		@MessageBody() payload: { roomId: number; content: string },
-	) {
-		const user = client.data.user;
+		@MessageBody()
+		payload: { roomId: unknown; content: unknown; clientMessageId?: unknown },
+	): Promise<SendMessageAck> {
+		try {
+			const senderId = this.getAuthenticatedUserId(client);
+			const roomId = this.parseRoomId(payload?.roomId);
+			const content = this.parseContent(payload?.content);
+			const clientMessageId = this.parseClientMessageId(
+				payload?.clientMessageId,
+			);
+			await this.assertRoomMember(senderId, roomId);
 
-		console.log('[sendMessage] User data:', JSON.stringify(user));
-
-		if (!user?.sub) {
-			console.warn('[sendMessage] User sub is undefined, cannot send message');
-			return;
+			const { message, created } = await this.messagesService.persistMessage({
+				senderId,
+				roomId,
+				content,
+				clientMessageId,
+			});
+			// Retries never publish: the first attempt's publish may still be in flight, and
+			// publishing again would deliver the message twice. If that publish was lost
+			// (failure, or the process died after INSERT), the outbox relay re-publishes it.
+			if (created) {
+				this.publishMessageCreated(message);
+			}
+			return { ok: true, message };
+		} catch (error) {
+			return this.toErrorAck(error);
 		}
+	}
 
-		this.kafkaClient.emit('chat.send', {
-			roomId: payload.roomId,
-			content: payload.content,
-			senderId: user.sub,
-			senderEmail: user.email,
-		}).subscribe();
+	// Not awaited: the message is already durable, so the ack must not wait on Kafka.
+	// On failure this instance's sockets get it now; other instances get it when the
+	// outbox relay re-publishes. Clients dedupe by message id.
+	private publishMessageCreated(message: Message): void {
+		void this.messageEventPublisher.publish(message).then((published) => {
+			if (!published) this.broadcastMessage(message);
+		});
+	}
 
-		const tempMessage = {
-			content: payload.content,
-			senderId: user.sub,
-			sender: { id: user.sub, email: user.email },
-			createdAt: new Date(),
-			roomId: payload.roomId,
-		};
+	broadcastMessage(message: Message): void {
+		this.server.to(`room-${message.roomId}`).emit('newMessage', message);
+	}
 
-		this.server.to(`room-${payload.roomId}`).emit('newMessage', tempMessage);
+	private toErrorAck(error: unknown): SendMessageAck {
+		if (error instanceof WsException) {
+			return { ok: false, error: String(error.getError()), retryable: false };
+		}
+		if (error instanceof HttpException) {
+			return { ok: false, error: error.message, retryable: false };
+		}
+		this.logger.error(
+			'Failed to send message',
+			error instanceof Error ? error.stack : String(error),
+		);
+		return { ok: false, error: 'Failed to send message', retryable: true };
+	}
+
+	private parseContent(value: unknown): string {
+		if (typeof value !== 'string' || value.trim().length === 0) {
+			throw new WsException('content must be a non-empty string');
+		}
+		return value;
+	}
+
+	private parseClientMessageId(value: unknown): string | undefined {
+		if (value === undefined || value === null) return undefined;
+		if (typeof value !== 'string' || !UUID_PATTERN.test(value)) {
+			throw new WsException('clientMessageId must be a UUID');
+		}
+		return value.toLowerCase();
+	}
+
+	private getAuthenticatedUserId(client: Socket): number {
+		const userId = Number(client.data.user?.sub);
+		if (!Number.isInteger(userId) || userId <= 0) {
+			throw new WsException('Unauthorized');
+		}
+		return userId;
+	}
+
+	// Accepts a number or a decimal string (the typing event sends the room id as a string).
+	// Other types are rejected rather than coerced, so `true` or `[1]` never becomes room 1.
+	private parseRoomId(value: unknown): number {
+		const roomId =
+			typeof value === 'number' ||
+			(typeof value === 'string' && DECIMAL_ID_PATTERN.test(value))
+				? Number(value)
+				: NaN;
+		if (!Number.isSafeInteger(roomId) || roomId <= 0) {
+			throw new WsException('roomId must be a positive integer');
+		}
+		return roomId;
+	}
+
+	// Same policy as the HTTP endpoints, reported as a WsException for socket clients.
+	private async assertRoomMember(
+		userId: number,
+		roomId: number,
+	): Promise<void> {
+		if (!(await this.chatRoomService.isRoomMember(userId, roomId))) {
+			throw new WsException('You are not a member of this room');
+		}
 	}
 
 	private extractToken(client: Socket): string | undefined {
@@ -161,33 +276,47 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 	}
 
 	@SubscribeMessage('typing')
-	handleTyping(
+	async handleTyping(
 		@ConnectedSocket() client: Socket,
-		@MessageBody() payload: { roomId: number; isTyping: boolean },
+		@MessageBody() payload: { roomId: unknown; isTyping: unknown },
 	) {
-		const user = client.data.user;
+		const userId = this.getAuthenticatedUserId(client);
+		const roomId = this.parseRoomId(payload?.roomId);
+		const isTyping = payload?.isTyping;
+		if (typeof isTyping !== 'boolean') {
+			throw new WsException('isTyping must be a boolean');
+		}
+		await this.assertRoomMember(userId, roomId);
 
-		client.to(`room-${payload.roomId}`).emit('userTyping', {
-			userId: user.sub,
-			userName: user.email?.split('@')[0] || 'someone',
-			roomId: payload.roomId,
-			isTyping: payload.isTyping,
+		client.to(`room-${roomId}`).emit('userTyping', {
+			userId,
+			userName: client.data.user.email?.split('@')[0] || 'someone',
+			roomId,
+			isTyping,
 		});
 	}
-
 
 	@SubscribeMessage('markAsRead')
 	async handleMarkAsRead(
 		@ConnectedSocket() client: Socket,
-		@MessageBody() payload: { roomId: number; messageIds: number[] },
+		@MessageBody() payload: { roomId: unknown; messageIds: unknown },
 	) {
-		const userId = client.data.user.sub;
-		
-		await this.messagesService.markAsRead(payload.messageIds);
+		const userId = this.getAuthenticatedUserId(client);
+		const roomId = this.parseRoomId(payload?.roomId);
+		const messageIds = payload?.messageIds;
+		if (
+			!Array.isArray(messageIds) ||
+			!messageIds.every((id) => Number.isInteger(id) && id > 0)
+		) {
+			throw new WsException('messageIds must be an array of positive integers');
+		}
+		await this.assertRoomMember(userId, roomId);
 
-		client.to(`room-${payload.roomId}`).emit('messagesRead', {
-			roomId: payload.roomId,
-			messageIds: payload.messageIds,
+		await this.messagesService.markAsRead(roomId, messageIds);
+
+		client.to(`room-${roomId}`).emit('messagesRead', {
+			roomId,
+			messageIds,
 			readBy: userId,
 		});
 	}
