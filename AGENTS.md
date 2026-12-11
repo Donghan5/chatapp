@@ -45,7 +45,7 @@ Where the README and the code disagree, this file follows **the code and the com
 - Preserve the user's existing changes. Run `git status --short` before you start, and never revert changes you did not make.
 - Some builds modify tracked files. `npm run build -w @chatapp/common-types` changes the tracked `packages/common-types/tsconfig.tsbuildinfo` [ran]. Do not commit that change unless it is intended.
 - `npm run lint -w backend` runs `eslint --fix` and modifies files. To check without modifying, use `cd app/backend && npx eslint "src/**/*.ts"`.
-- Commit, push, or open PRs only when the task asks for it. The exception is the local commit in step 2 of the implementation and cross-review workflow (§8), which is part of that workflow.
+- Commit, push, or open PRs only when the task asks for it. The exception is the local commits in steps 2 and 4 of the implementation and cross-review workflow (§8), which is part of that workflow.
 
 ---
 
@@ -379,30 +379,20 @@ The user applies all DB migrations and verifies deployments, per §1.
 
 ## 8. Implementation and cross-review
 
-Roles are fixed: **Codex is always the implementer** and **Claude is always the reviewer**. Claude never implements or fixes code in this workflow; Codex owns every change, commit, and the final report.
+**Claude Code** owns implementation, tests, fixes, commits, and the final report.
+**Codex** and **agy** review independently in read-only mode. Neither reviewer edits files or commits changes.
 
-1. Before starting, Codex records the base commit (`git rev-parse HEAD`) and `git status --short`.
-   If on `main`, Codex creates a work branch first. Nothing is pushed as part of this workflow.
-2. Codex implements the change and runs the relevant tests. It stages only the files it changed
-   (by explicit path, never `git add -A` / `git commit -a`) and commits them.
-3. Codex runs a review-only Claude session, passing the completion criteria (the task's own criteria
-   plus §7.2) and the diff against the base commit on stdin. Tools that can modify files are disabled:
-
-   ```bash
-   git diff <base>..HEAD | claude -p \
-     --disallowedTools "Edit Write NotebookEdit Bash" \
-     "Review this diff against the completion criteria below. Review only; do not modify files.
-      Do not read .env files or connect to any database. <completion criteria>"
-   ```
-
-   If the call fails or times out, Codex does not skip the review; it reports the review as unverified.
-4. Codex checks each finding against the code and tests. Confirmed findings are fixed by Codex in a
-   separate commit; rejected findings are kept with the reason.
-5. Codex re-runs the tests and reports to the user: each finding (fixed / rejected with reason),
-   the fix commits, and the test results.
-
-Neither agent reads `.env` files or connects to a DB directly (§1). Claude Code loads `CLAUDE.md`, not
-`AGENTS.md`, so the reviewer does not see these rules on its own. Codex must state them in the review
-prompt as shown above. A root `CLAUDE.md` that imports `@AGENTS.md` and deny rules such as
-`Read(./.env*)` in `.claude/settings.json` would enforce them as well; neither exists yet, and adding
-them needs the user's approval.
+1. Claude Code reads this guide, records the base commit (`git rev-parse HEAD`) and working tree
+   (`git status --short`), and creates a work branch if on `main`. Nothing is pushed.
+2. Claude Code implements the change, runs the relevant tests, stages only its own changes by
+   explicit path (never `git add -A` or `git commit -a`), and commits them locally.
+3. Claude Code sends both reviewers the same `git diff <base>..HEAD`, task criteria, §7.2,
+   and test results. Include the §1 restrictions in each request. Disable write access and
+   explicitly prohibit reading real `.env` files or connecting directly to any database.
+   - **Codex** checks the diff for correctness, regressions, and missing tests.
+   - **agy** checks compatibility with related modules, shared interfaces, and repository conventions.
+   - If either review fails or times out, report that review as unverified and retain the other result.
+4. Claude Code verifies each finding against the code and tests, resolves disagreements with a
+   recorded reason, and commits confirmed fixes separately. Record why any finding was rejected.
+5. Claude Code reruns relevant tests and reports each reviewer's status, findings and decisions,
+   fix commits, test results, and any unverified checks.
