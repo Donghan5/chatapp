@@ -19,7 +19,9 @@ describe('ChatGateway room membership', () => {
 
   const messageService = { markAsRead: jest.fn(), persistMessage: jest.fn() };
   const publisher = { publish: jest.fn().mockResolvedValue(true) };
-  const chatService = { removeUser: jest.fn() };
+  const chatService = { addUser: jest.fn(), removeUser: jest.fn() };
+  const jwtService = { verify: jest.fn() };
+  const configService = { get: jest.fn(() => 'test-secret') };
   const chatRoomService = {
     isRoomMember: jest.fn(
       async (userId: number, roomId: number) =>
@@ -45,8 +47,8 @@ describe('ChatGateway room membership', () => {
         ChatGateway,
         { provide: ChatService, useValue: chatService },
         { provide: MessageEventPublisher, useValue: publisher },
-        { provide: JwtService, useValue: {} },
-        { provide: ConfigService, useValue: {} },
+        { provide: JwtService, useValue: jwtService },
+        { provide: ConfigService, useValue: configService },
         { provide: MessageService, useValue: messageService },
         { provide: ChatRoomService, useValue: chatRoomService },
       ],
@@ -62,6 +64,87 @@ describe('ChatGateway room membership', () => {
     jest.clearAllMocks();
     jest.restoreAllMocks();
     publisher.publish.mockResolvedValue(true);
+  });
+
+  describe('handleConnection', () => {
+    const createConnectingClient = (token?: string) =>
+      ({
+        id: 'socket-1',
+        data: {},
+        handshake: { auth: token ? { token } : {}, headers: {} },
+        disconnect: jest.fn(),
+        join: jest.fn(),
+        to: jest.fn(() => clientRoomEmitter),
+      }) as unknown as Socket & { join: jest.Mock; disconnect: jest.Mock };
+
+    beforeEach(() => {
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      gateway.server = {
+        emit: jest.fn(),
+        to: jest.fn(() => roomEmitter),
+      } as unknown as ChatGateway['server'];
+    });
+
+    // Nest dispatches socket events without awaiting handleConnection, so a joinRoom sent
+    // right after `connect` can run while the Redis write is still pending.
+    it('lets joinRoom succeed while the Redis session write is still pending', async () => {
+      jwtService.verify.mockReturnValue({ sub: MEMBER_ID });
+      let finishRedisWrite!: () => void;
+      chatService.addUser.mockReturnValue(
+        new Promise<void>((resolve) => (finishRedisWrite = resolve)),
+      );
+      const client = createConnectingClient('valid-token');
+
+      const connecting = gateway.handleConnection(client);
+      const ack = await gateway.handleJoinRoom(client, ROOM_ID);
+
+      expect(ack).toEqual({ ok: true, roomId: ROOM_ID });
+      expect(client.join).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+      finishRedisWrite();
+      await connecting;
+      expect(client.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('keeps the socket connected and online when the Redis write fails', async () => {
+      jwtService.verify.mockReturnValue({ sub: MEMBER_ID });
+      chatService.addUser.mockRejectedValue(new Error('Connection is closed.'));
+      const client = createConnectingClient('valid-token');
+
+      await expect(gateway.handleConnection(client)).resolves.toBeUndefined();
+
+      expect(client.disconnect).not.toHaveBeenCalled();
+      expect(client.data.user).toEqual({ sub: MEMBER_ID });
+      expect(gateway.server.emit).toHaveBeenCalledWith('userStatus', {
+        userId: MEMBER_ID,
+        status: 'online',
+      });
+      expect(gateway.handleGetOnlineUsers()).toEqual([MEMBER_ID]);
+    });
+
+    it('disconnects an invalid token without attaching a user or touching Redis', async () => {
+      jwtService.verify.mockImplementation(() => {
+        throw new Error('invalid signature');
+      });
+      const client = createConnectingClient('forged-token');
+
+      await gateway.handleConnection(client);
+
+      expect(client.disconnect).toHaveBeenCalled();
+      expect(client.data.user).toBeUndefined();
+      expect(chatService.addUser).not.toHaveBeenCalled();
+      expect(gateway.server.emit).not.toHaveBeenCalled();
+    });
+
+    it('disconnects a socket without a token', async () => {
+      const client = createConnectingClient();
+
+      await gateway.handleConnection(client);
+
+      expect(client.disconnect).toHaveBeenCalled();
+      expect(jwtService.verify).not.toHaveBeenCalled();
+      expect(chatService.addUser).not.toHaveBeenCalled();
+    });
   });
 
   describe('handleDisconnect', () => {

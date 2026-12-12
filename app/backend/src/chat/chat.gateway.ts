@@ -64,23 +64,36 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 			return client.disconnect();
 		}
 
+		let payload: { sub: number; email?: string };
 		try {
 			const secret = this.configService.get<string>('JWT_SECRET');
-			const payload = this.jwtService.verify(token, { secret });
-
-			await this.chatService.addUser(payload.sub, client.id);
-
-			client.data.user = payload;
-
-			const userId = client.data.user.sub;
-
-			this.connectedUsers.set(userId, client.id);
-			this.server.emit('userStatus', { userId, status: 'online' });
-
-			console.log(`User ${userId} is online`);
+			payload = this.jwtService.verify(token, { secret });
 		} catch (error) {
-			console.log(error);
+			this.logger.warn(
+				`Rejected socket ${client.id}: invalid token`,
+				error instanceof Error ? error.message : String(error),
+			);
 			return client.disconnect();
+		}
+
+		// Nest does not await this hook before dispatching the socket's events, and the
+		// client emits joinRoom as soon as it sees `connect`. So the user must be attached
+		// before any await, or an early joinRoom is rejected as unauthenticated and the
+		// socket silently misses live messages until the next reconnect.
+		client.data.user = payload;
+		const userId = payload.sub;
+		this.connectedUsers.set(userId, client.id);
+		this.server.emit('userStatus', { userId, status: 'online' });
+
+		// Best-effort, like removeUser on disconnect: nothing reads the Redis session yet,
+		// so a Redis outage must not cut the socket off from chat.
+		try {
+			await this.chatService.addUser(userId, client.id);
+		} catch (error) {
+			this.logger.warn(
+				`Failed to store socket session for user ${userId}`,
+				error instanceof Error ? error.message : String(error),
+			);
 		}
 	}
 
