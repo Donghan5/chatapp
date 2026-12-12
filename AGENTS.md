@@ -4,7 +4,7 @@ This guide is for AI coding agents that implement, verify, and open PRs in this 
 Where the README and the code disagree, this file follows **the code and the commands actually run**.
 
 - Baseline checkout: `main` @ `e4fd0f1` (2026-02-08, "finished mvp level, I hope"). The working tree was clean when the survey started.
-- Survey date: 2026-11-30. After new commits, re-check the paths, line numbers, and verification results below.
+- Survey date: 2026-11-30. Sections 1.1, 2, 3, 5, and 7.1 were re-checked on 2026-12-12 against `fix/local-signup` (after `f4374f3`). After new commits, re-check the paths, line numbers, and verification results below.
 - Labels
   - **[ran]**: confirmed by running it in this checkout
   - **[code]**: confirmed by reading code or config
@@ -20,7 +20,7 @@ Where the README and the code disagree, this file follows **the code and the com
 - The user handles manual SQL, data fixes, and **applying migrations to or rolling them back from an existing DB**. Agents do not run the TypeORM CLI (`typeorm migration:run`, etc.).
 - You may write application code and migration files (`app/backend/src/migrations/`).
 - Verify behavior through the HTTP (`/api/...`) and Socket.IO (`/chat` namespace) entry points and through automated tests.
-- DB initialization, seeding, and migration checks happen **only inside a dedicated test DB that the test runner creates and destroys**. The repo has no such setup today (§5.3). Until it does, record DB-dependent checks as unverified.
+- DB initialization, seeding, and migration checks happen **only inside a dedicated test DB that the test runner creates and destroys**. The integration suite (§5.3) is that setup. When it cannot run (e.g. no Docker), record DB-dependent checks as unverified.
 - Scripts that need the user's confirmation before you run them:
   - `start-dev-env.sh`: removes the `pg-chatapp`, `redis`, and `kafka` containers with `docker rm -f` and starts new ones. Any existing local DB is lost.
   - `make clean`, `make k8s-deploy`, `make all`: delete or apply cluster resources.
@@ -70,9 +70,9 @@ Backend modules (`app/backend/src/`)
 | `users/` | Profile, search, avatar, settings, account deletion |
 | `friends/` | Friend requests, accept/reject, list, remove |
 | `chat-rooms/` | Room create/read/update/delete, join/leave, invite, kick, role change. Entities `ChatRoom`, `RoomParticipant` |
-| `messages/` | History (cursor pagination), search (full-text migration), edit/delete, reactions, file upload |
-| `chat/` | Socket.IO gateway (`chat.gateway.ts`), Kafka consumer (`chat.controller.ts`), Redis sessions (`chat.service.ts`) |
-| `migrations/` | A single migration, `1769880836523-AddMessageSerachVector.ts` |
+| `messages/` | Persistence with idempotency (`persistMessage`), history (cursor pagination) and reconnect catch-up (`after`), outbox queries, search (full-text migration), edit/delete, reactions, file upload |
+| `chat/` | Socket.IO gateway (`chat.gateway.ts`), Kafka publisher and outbox relay (`message-event.publisher.ts`), Kafka consumer (`chat.controller.ts`), topic and consumer group (`chat-events.ts`), Redis sessions (`chat.service.ts`) |
+| `migrations/` | `1769880836523-AddMessageSerachVector.ts`, `1796256000000-AddMessageDeliveryColumns.ts` (`client_message_id`, `published_at`) |
 
 Infrastructure files
 
@@ -85,7 +85,7 @@ Infrastructure files
 | `deploy.sh` | Loads `.env`, builds images, creates a secret, deploys. **Do not run** (§1.2) |
 | `start-dev-env.sh` | Local Postgres 15, Redis, and Kafka containers plus topic creation. **Needs user confirmation** (§1.1) |
 | `local_build/` | Stale scripts. `run_backend.sh` runs a nonexistent `dist/index.js` |
-| `.github/workflows/main.yml` | `npm install` → `npm test` on Node 16. No real tests run (§5) |
+| `.github/workflows/main.yml` | Node 20, `npm ci` → build → `npm test` → typecheck, plus a Testcontainers integration job (§5.1) |
 
 ---
 
@@ -93,76 +93,71 @@ Infrastructure files
 
 ### 3.1 Authentication [code]
 
-1. Local signup is `POST /api/auth/register` with `username`, `email`, and `password`. Local login is `POST /api/auth/login`. Both return `{ accessToken, user }` with the password hash omitted.
+1. Local signup is `POST /api/auth/register` with `username`, `email`, and `password`. Local login is `POST /api/auth/login`. Both return `{ accessToken, user }` with the password hash omitted (`User.passwordHash` is `select: false`).
 2. The frontend stores the token in `localStorage.jwtToken`.
    - HTTP: the axios interceptor (`src/lib/axios.ts`) adds `Authorization: Bearer`.
    - Socket.IO: `initSocketAuth()` (`src/lib/socket.ts`) puts the token in `handshake.auth.token`.
-3. HTTP protection
-   - The `users`, `friends`, and `chat-rooms` controllers apply `JwtAuthGuard` at class level.
-   - **The `messages` controller has no guard**, yet its `search`, `edit`, `delete`, `reactions`, and `upload` handlers read `req.user.id`.
+3. HTTP protection: the `users`, `friends`, `chat-rooms`, and `messages` controllers apply `JwtAuthGuard` at class level.
 4. Socket.IO authentication
-   - `handleConnection` verifies the JWT and disconnects on failure.
-   - `sendMessage` additionally has `WsJwtGuard`.
+   - `handleConnection` verifies the JWT, disconnects on failure, and attaches the payload to `client.data.user` **before any await**. Nest dispatches socket events without awaiting `handleConnection`, and the client emits `joinRoom` as soon as it sees `connect`, so anything awaited first would race it.
+   - The Redis session write that follows is best-effort: a Redis failure is logged and the socket stays connected.
+   - `sendMessage` additionally has `WsJwtGuard`, which re-verifies the token and sets `client.data.user` itself.
 
 ### 3.2 Chat rooms and membership [code]
 
-- Room permission checks are scattered across `ChatRoomService`.
-  - Only the creator can delete or update a room.
-  - Only admins can kick members or change roles (`ForbiddenException`).
-- **Paths with no membership check:**
-  - `GET /api/chat-rooms/:id`: the controller does not pass `requesterId` (`chat-room.controller.ts:36-37`).
-  - `POST /api/chat-rooms/:id/invite`: the inviter's membership is not checked.
-  - `GET /api/messages?roomId=`: no authentication and no membership check.
-  - Socket `joinRoom`: any `roomId` can be joined.
-  - Socket `sendMessage`, `typing`, `markAsRead`: the sender's membership is not checked.
-- Endpoints the frontend calls that do not exist in the backend:
-  - `POST /chat-rooms/dm` (the `findOrCreateDMRoom` service method exists)
-  - `POST /chat-rooms/:id/participants`
+- One membership policy: `ChatRoomService.isRoomMember` / `assertRoomMember`. It is applied to `GET /api/chat-rooms/:id`, `POST /api/chat-rooms/:id/invite` (inviter), `GET /api/messages`, message create/upload/reactions, and the socket events `joinRoom`, `sendMessage`, `typing`, `markAsRead` (the gateway wraps it as a `WsException`).
+- Only the creator can delete or update a room. Only admins can kick members or change roles (`ForbiddenException`).
+- `POST /api/chat-rooms/dm` exists (`findOrCreateDMRoom`).
+- `leaveRoom` (socket) does not check membership; it only leaves the Socket.IO room.
 
-### 3.3 Message send order: publish → broadcast → DB save [code]
+### 3.3 Message send order: persist → publish → ack [code]
 
-`ChatGateway.handleMessage` (`app/backend/src/chat/chat.gateway.ts:111-143`)
+`ChatGateway.handleMessage` (`app/backend/src/chat/chat.gateway.ts`)
 
-1. The client sends `socket.emit('sendMessage', { roomId, content })` (`useChat.ts`).
-2. **Kafka publish**: `kafkaClient.emit('chat.send', { roomId, content, senderId, senderEmail })` (`:127`). The result is not awaited (fire-and-forget).
-3. **Broadcast**: immediately afterwards, `server.to('room-<roomId>').emit('newMessage', tempMessage)` (`:142`). `tempMessage` has **no DB id**, and its `createdAt` is the server time. It is broadcast whether or not the save succeeds.
-4. **DB save**: `ChatController`, in the same backend process, receives the event through `@EventPattern('chat.send')` (`chat.controller.ts:11`). `MessageService.saveMessage(content, roomId, senderId)` then INSERTs into Postgres.
-5. Once the save finishes, no ACK or id is sent back to the client.
+1. The client calls `sendMessageWithAck` (`features/chat/api/chatSocket.ts`) with `{ roomId, content, clientMessageId }`. `clientMessageId` is a v4 UUID built from `crypto.getRandomValues` (`lib/messages.ts`; `randomUUID` is unavailable over plain HTTP). On a 5 s ack timeout or a `retryable` error it resends with the same id, up to 3 attempts.
+2. The gateway validates the user, `roomId`, `content`, and `clientMessageId`, then checks membership.
+3. **DB save**: `MessageService.persistMessage` INSERTs the row. If `(senderId, clientMessageId)` already exists (a retry, or a concurrent retry that hit the unique index), it returns the stored row with `created: false`; reusing the id for another room is a `ConflictException`.
+4. **Publish** (only when `created`): `MessageEventPublisher.publish` emits the stored message to Kafka topic `chat.message.create` (key = roomId), not awaited. On success it sets `published_at`. On failure the gateway broadcasts to this instance's sockets immediately.
+5. **Ack**: `{ ok: true, message }` with the DB id. Failures are returned in the ack, never thrown: `{ ok: false, error, retryable }`. Validation and membership errors are not retryable; save failures are.
+6. **Broadcast**: every backend instance consumes the topic (`ChatController`) and emits `newMessage` to `room-<roomId>` on its own sockets.
+7. **Outbox relay**: every 10 s each instance re-publishes rows with `published_at IS NULL` created between 15 min and 5 s ago (`message-event.publisher.ts`). This covers a lost publish or a crash after INSERT.
 
-Consequences of this order:
+Consequences:
 
-- If Kafka or the consumer fails, a message that appeared on screen is gone after a refresh.
-- Retries can store duplicates, because there is no dedup key (client message id).
-- `markAsRead` takes `messageIds` (`:186`). Real-time messages have no id, so they cannot be marked read until history is reloaded.
+- Delivery is at-least-once. The sender gets its message twice (ack + broadcast) and relays can repeat it; the client merges by DB id (`mergeMessages`).
+- The client appends messages in arrival order without sorting by id, so near-simultaneous messages can appear in a different order than history until the room is reloaded.
+- Messages carry ids, so `markAsRead` works on live messages.
+- `messagesDelivered` is emitted on every `joinRoom` and the client marks every `sent` message in the room as delivered. `deliveredAt` is not persisted (`markAsDelivered` is never called).
+- `POST /api/messages` (HTTP create) saves without publishing or broadcasting; the frontend does not use it for chat.
 
-### 3.4 History loading [code]
+### 3.4 History loading and reconnect sync [code]
 
-- When a room is selected, the frontend sends `socket.emit('joinRoom', roomId)` and then calls `chatApi.getMessages(roomId)` (`useChat.ts:75-79`).
-- Request: `GET /api/messages?roomId=&cursor=&limit=`
-- Handler: `MessageService.getMessagesByRoom`
-  - Reads up to `limit` (default 20) messages with `status != DELETED` from Postgres, ordered by `createdAt DESC`.
-  - Returns them reversed. `nextCursor` is the id of the oldest message.
-- Redis is not used for history. `ChatService.saveMessage` / `getMessages` (`chat.service.ts:47`, `:70`) implement a Redis list cache, but nothing calls them.
-- There is no logic to catch up on missed messages after a reconnect. Re-selecting a room just fetches history again.
+- Room selection and reconnects both go through `syncRoom` (`features/chat/lib/roomSync.ts`): first `joinRoom` with ack, then fetch. Anything stored after the join ack arrives live, so the fetch leaves no gap.
+  - Initial: `GET /api/messages?roomId=&limit=20`. Ordered by `createdAt DESC`, returned reversed; `nextCursor` is the oldest id (`cursor` filters `id < cursor`).
+  - Catch-up on reconnect: `GET /api/messages?roomId=&after=<latest known id>` returns newer messages, oldest first, with `hasMore`; the client pages until done.
+  - If `joinRoom` fails, history is still loaded and the subscription is retried on the next reconnect.
+- Results are applied only while the same room view is current (`RoomView.seq`), so late responses never land in another room.
+- Redis is not used for history. `ChatService.saveMessage` / `getMessages` / `getSocketId` exist but nothing calls them.
+- `useChat` returns `hasMore: !nextCursor`, which is inverted [code; only `ChatPage.tsx` reads it].
 
 ### 3.5 Roles of Kafka, Redis, and PostgreSQL [code]
 
 | Component | Actual use | Caveats |
 |---|---|---|
-| Kafka | A single `chat.send` topic. The producer (gateway) and consumer (`ChatController`) live in **the same backend process** | Consumer group `chat-consumer-group` (`main.ts`); client-side group `chat-producer-group` (`chat.module.ts`). The `chat.message.create` topic created by `start-dev-env.sh` is unused in code |
-| Redis | On connect, `SET user:session:<userId> <socketId> EX 86400`; on disconnect, `DEL` | Nothing reads it (`getSocketId` is never called). Online presence lives in the gateway's in-memory `connectedUsers` Map (`chat.gateway.ts:32`). In k8s, 3 replicas with no replication config mean each instance holds different data |
-| PostgreSQL | Stores all entities | `synchronize: true` at `app.module.ts:26` makes the app change the schema on startup. Switch to migrations only after agreeing with the user, and the user applies them (§1.1) |
+| Kafka | Topic `chat.message.create` carries stored messages for fan-out to every instance | Each process joins its own consumer group, `chat-broadcast-<hostname>-<random>` (`chat-events.ts`), so every instance receives every event; a new group starts at the latest offset. Restarts leave old groups behind in the broker. `start-dev-env.sh` creates the topic; the k8s manifest relies on broker auto-creation [unverified] |
+| Redis | On connect, `SET user:session:<userId> <socketId> EX 86400` (best-effort); on disconnect, `DEL` | Nothing reads it. Online presence lives in the gateway's in-memory `connectedUsers` Map. In k8s, 3 replicas with no replication config mean each instance holds different data |
+| PostgreSQL | Stores all entities; `messages.published_at` doubles as the outbox marker | `synchronize: true` in `app.module.ts` makes the app change the schema on startup. Migration `1796256000000-AddMessageDeliveryColumns.ts` adds `client_message_id`, `published_at`, and their indexes for databases managed by migrations; the user applies it (§1.1) |
 
 Socket.IO events (namespace `/chat`)
 
 | Direction | Events |
 |---|---|
-| Client → server | `joinRoom` (roomId), `leaveRoom`, `sendMessage` ({roomId, content}), `getOnlineUsers` (ack), `typing` ({roomId, isTyping}), `markAsRead` ({roomId, messageIds}) |
+| Client → server | `joinRoom` (roomId, ack `{ ok, roomId \| error }`), `leaveRoom`, `sendMessage` ({roomId, content, clientMessageId}, ack), `getOnlineUsers` (ack), `typing` ({roomId, isTyping}), `markAsRead` ({roomId, messageIds}) |
 | Server → client | `newMessage`, `userStatus`, `messagesDelivered`, `userTyping`, `messagesRead` |
 
-The frontend also subscribes to `messagesDeleted`, but no server code emitting it was found.
+The frontend also subscribes to `messagesDeleted`, but no server code emits it.
 
-Socket.IO rooms and `connectedUsers` live in process memory, and there is no Redis adapter. With 2 or more backend replicas, users connected to another pod receive neither messages nor presence updates.
+Messages reach sockets on other replicas through Kafka. Presence (`connectedUsers`, `userStatus`, `getOnlineUsers`) and `typing` / `messagesRead` relays are still per-process, so with 2 or more replicas they only cover users on the same pod.
 
 ### 3.6 How `/api` and `/socket.io/` are wired per run mode [code]
 
@@ -172,11 +167,11 @@ The frontend always calls its own origin.
 - Socket: `io(window.location.origin + "/chat", { transports: ["websocket"] })`, using the default path `/socket.io/`
 - `VITE_API_URL` is passed as build args by the Dockerfile and `deploy.sh`, but the frontend code never reads `import.meta.env`.
 
-| Run mode | `/api/*` | `/socket.io/*` (WebSocket) | What to check when reproducing |
-|---|---|---|---|
-| **k8s deploy** (`frontend-service` :80 → nginx) | nginx `location /api/` → `http://backend-service:3000`. The prefix is kept, so it matches Nest's `/api/...` | nginx `location /socket.io/` → `backend-service:3000`, with Upgrade headers set | HTTP and WebSocket requests use the frontend origin. |
-| **Local dev** (Vite :5173 + `nest start --watch` :3000) | `vite.config.ts` proxies `/api` → `http://localhost:3000`. Works | **No proxy is configured.** The socket connects to `ws://localhost:5173/socket.io/` and never reaches the backend, so chat, presence, and typing are expected to fail | Needs `'/socket.io': { target: 'http://localhost:3000', ws: true }` in the Vite proxy [unverified: servers were not started]. |
-| **Built frontend on another static server** (`local_build/serve_static.py`) | No proxy, so `/api` hits the static server. Does not work | Same, does not work | Do not use this path |
+| Run mode | `/api/*` | `/socket.io/*` (WebSocket) |
+|---|---|---|
+| **k8s deploy** (`frontend-service` :80 → nginx) | nginx `location /api/` → `http://backend-service:3000`, prefix kept | nginx `location /socket.io/` → `backend-service:3000`, with Upgrade headers |
+| **Local dev** (Vite :5173 + `nest start --watch` :3000) | `vite.config.ts` proxies `/api` → `http://localhost:3000` | `vite.config.ts` proxies `/socket.io` → `http://localhost:3000` with `ws: true` [unverified: servers were not started] |
+| **Built frontend on another static server** (`local_build/serve_static.py`) | No proxy. Does not work | Does not work |
 
 Backend CORS: HTTP uses `origin: true, credentials: true`; the gateway uses `origin: '*'`.
 
@@ -220,69 +215,56 @@ Image names disagree too:
 npm ci
 
 # Build
+npm run build                            # common-types → backend → frontend
 npm run build -w @chatapp/common-types   # tsc; modifies the tracked tsconfig.tsbuildinfo
 npm run build -w backend                 # nest build → app/backend/dist/main.js
 npm run build -w frontend                # vite build → app/frontend/dist/ (no type checking)
 
-# Backend unit tests (jest, rootDir=src, *.spec.ts)
-npm test -w backend                      # = jest
-npm run test:cov -w backend
+# Tests
+npm test                                 # backend jest + frontend vitest
+npm test -w backend                      # jest, rootDir=src, *.spec.ts; no DB, Kafka, Redis, or .env
+npm test -w frontend                     # vitest run
+npm run test:integration -w backend      # Testcontainers Postgres/Redis/Kafka; needs Docker (§5.3)
+
+# Frontend type check
+npm run typecheck                        # = tsc --noEmit -p app/frontend
 
 # Lint (check only; `npm run lint` uses --fix and modifies files)
 cd app/backend && npx eslint "src/**/*.ts"
-
-# Frontend type check (no dedicated script)
-cd app/frontend && npx tsc --noEmit -p .
 
 # Dev servers (the README's `npm run dev -w ...` scripts do not exist)
 npm run start:dev -w backend             # nest start --watch, :3000. Needs Postgres, Kafka, Redis; read the .env caveats in §1.2 first
 npm run start -w frontend                # vite, :5173
 ```
 
-- The root `npm test` is `echo 'Just a place holder for tests' && exit 0`. The frontend `test` script is also just an echo.
-- **CI (`.github/workflows/main.yml`) runs only the root `npm test`, so no real tests execute.** It also uses Node 16 and `actions/*@v2`, while local development here uses Node 22 and the Dockerfiles use Node 20.
-- `npm run test:e2e -w backend` boots the whole `AppModule`, which pulls in a real Postgres, Kafka, Redis, and a `.env` load. Do not run it until the dedicated test DB setup (§5.3) exists.
+- CI (`.github/workflows/main.yml`): Node 20, `actions/*@v4`, `npm ci`, then a `build-and-test` job (build, `npm test`, `npm run typecheck`) and an `integration` job (`npm run test:integration -w backend`).
+- `npm run test:e2e -w backend` boots the whole `AppModule` without `ignoreEnvFile`, so it pulls in a real Postgres, Kafka, Redis, and a `.env` load. Do not run it; use the integration suite instead.
 
-### 5.2 Results from this survey (2026-11-30, Node v22.22.1, npm 9.2.0) [ran]
-
-These results describe the original survey checkout. The local signup change fixes the `SignUpForm` field mismatch and adds the Jest mapping for `src/...` imports.
+### 5.2 Latest results (2026-12-12, branch `fix/local-signup`, with the working tree's uncommitted changes) [ran]
 
 | Command | Result |
 |---|---|
-| `npm ci` | Success (861 packages) |
-| `npm run build -w @chatapp/common-types` | Success. It modified `packages/common-types/tsconfig.tsbuildinfo`; that change was reverted |
-| `npm run build -w backend` | Success (exit 0, `dist/main.js` produced) |
-| `npm run build -w frontend` | Success (exit 0). Warning that caniuse-lite is outdated |
-| `cd app/frontend && npx tsc --noEmit -p .` | Fails with 18 errors: 16 × TS6305 (common-types project reference build state), `onStart` prop missing on `LandingPage` in `App.tsx` (TS2741), unknown `pass` property on `RegisterRequest` in `SignUpForm.tsx` (TS2353) |
-| `cd app/backend && npx jest` | **Fails: 6 suites failed / 2 passed; 7 tests failed / 28 passed** |
-| `cd app/backend && npx eslint "src/**/*.ts"` | 1354 problems (1312 errors, 42 warnings; 1187 fixable with `--fix`). Mostly prettier formatting [unverified] |
-| `npm test` (root) | Placeholder echo, exit 0 |
-
-jest failure causes, per suite
-
-| Suite | Cause |
-|---|---|
-| `chat/chat.gateway.spec.ts`, `auth/auth.controller.spec.ts`, `auth/auth.service.spec.ts` | `Cannot find module 'src/...'`. The code imports with absolute `src/...` paths (tsconfig `baseUrl: "./"`), but the jest config has no `moduleNameMapper` or `modulePaths` |
-| `chat/chat.service.spec.ts` | DI failure: the `KAFKA_SERVICE` provider is not mocked |
-| `friends/friends.controller.spec.ts` | DI failure: the `FriendRepository` provider is not mocked |
-| `friends/friends.service.spec.ts` | 5 expectation mismatches (e.g. expected `1`, received an array). Decide whether the test or the implementation is correct |
-| Passing | `app.controller.spec.ts`, `users.service.spec.ts` |
+| `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
+| `npm test` | Backend jest 16 suites / 166 tests passed; frontend vitest 6 files / 32 tests passed |
+| `npm run typecheck` | Success (exit 0) |
+| `npx eslint src/chat/chat.gateway.ts src/chat/chat.gateway.spec.ts` | 300 problems, mostly `prettier/prettier` on tab-indented files. Repo-wide lint was not rerun |
+| `npm run test:integration -w backend` | **Not run**: Docker is not available in this environment |
 
 Not verified [unverified]
 
-- Starting the backend server and HTTP / Socket.IO behavior (needs Postgres, Kafka, Redis, and secrets, all restricted by §1)
-- e2e tests and applying migrations
+- Starting the backend server and real HTTP / Socket.IO behavior outside the integration suite
 - Docker image builds
   - The frontend Dockerfile runs `npm install` without copying the root `package.json`, so dependencies may not get installed.
   - The backend Dockerfile has the `.env` inclusion risk from §1.2.
-- k8s deployment
+- k8s deployment, including Kafka topic auto-creation
 - Serving uploaded files: uploads are saved under `./uploads/...`, but no Nest static-serving setup was found
 
-### 5.3 Test DB principles (to be built)
+### 5.3 Test DB (integration suite) [code]
 
-- Tests that need a DB use a dedicated DB the runner starts and destroys, e.g. Testcontainers, or a CI `services: postgres` with a fresh schema per test run.
-- Connection settings come from test-only values in test code or CI config, never from a real `.env` (use `ignoreEnvFile` or similar).
-- Migration checks (up/down) run only inside this dedicated DB.
+- `app/backend/test/integration/` (`test/jest-integration.json`). `global-setup.ts` starts throwaway Postgres 15, Redis 7, and Kafka (KRaft) containers with Testcontainers, creates the `chat.message.create` topic, and passes connection details only through `IT_*` variables. `global-teardown.ts` destroys them.
+- `chat-app.ts` builds the app with `ConfigModule.forRoot({ ignoreEnvFile: true })` and test-only values. It does not import `data-source.ts`.
+- Suites: `migration.int-spec.ts` (migration up/down on a fresh schema), `message-delivery.int-spec.ts` (idempotency, outbox queries, catch-up), `chat-flow.int-spec.ts` (two app instances over Kafka: join ack, save + ack + cross-instance delivery, deduplicated retries, non-member rejection, outbox recovery, reconnect catch-up).
+- New DB-dependent checks belong here, never against an existing DB (§1.1).
 
 ---
 
@@ -336,6 +318,8 @@ Not verified [unverified]
 ## 7. Work order and definition of done
 
 ### 7.1 Recommended PR order
+
+Status (2026-12-12): items 1–5 are implemented on the current branch history (`79a062b`, `9ec8271`). The list stays as the rationale for that work.
 
 1. **Reproducible build and tests, real CI** (first PR)
    - Make `npm ci` → all three workspace builds → `npm test -w backend` pass on a clean checkout.
