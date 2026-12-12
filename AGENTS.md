@@ -85,7 +85,7 @@ Infrastructure files
 | `deploy.sh` | Loads `.env`, builds images, creates a secret, deploys. **Do not run** (§1.2) |
 | `start-dev-env.sh` | Local Postgres 15, Redis, and Kafka containers plus topic creation. **Needs user confirmation** (§1.1) |
 | `local_build/` | Stale scripts. `run_backend.sh` runs a nonexistent `dist/index.js` |
-| `.github/workflows/main.yml` | Node 20, `npm ci` → build → `npm test` → typecheck, plus a Testcontainers integration job (§5.1) |
+| `.github/workflows/main.yml` | `npm ci` → build → `npm test` → typecheck on Node 20, plus a Testcontainers integration job (§5.1) |
 
 ---
 
@@ -124,16 +124,17 @@ Infrastructure files
 
 Consequences:
 
-- Delivery is at-least-once. The sender gets its message twice (ack + broadcast) and relays can repeat it; the client merges by DB id (`mergeMessages`).
+- Storage is durable once the ack says `ok`. Live delivery is best-effort with bounded retries: the relay only re-publishes rows created 5 s–15 min ago, and a new consumer group starts at the latest offset. A message whose event is never published (e.g. every instance down for over 15 min after the INSERT) or is published before an instance's consumer joins does not arrive live; it appears through history or reconnect catch-up.
+- Live events can repeat: the sender gets its message twice (ack + broadcast) and relays can publish again. The client merges by DB id (`mergeMessages`).
 - The client appends messages in arrival order without sorting by id, so near-simultaneous messages can appear in a different order than history until the room is reloaded.
 - Messages carry ids, so `markAsRead` works on live messages.
 - `messagesDelivered` is emitted on every `joinRoom` and the client marks every `sent` message in the room as delivered. `deliveredAt` is not persisted (`markAsDelivered` is never called).
-- `POST /api/messages` (HTTP create) saves without publishing or broadcasting; the frontend does not use it for chat.
+- `POST /api/messages` (HTTP create) and `POST /api/messages/upload` do not publish in the request path. Their rows keep `published_at` NULL, so the outbox relay publishes them about 5–15 s later and every instance broadcasts `newMessage` then. The frontend does not use HTTP create for chat.
 
 ### 3.4 History loading and reconnect sync [code]
 
-- Room selection and reconnects both go through `syncRoom` (`features/chat/lib/roomSync.ts`): first `joinRoom` with ack, then fetch. Anything stored after the join ack arrives live, so the fetch leaves no gap.
-  - Initial: `GET /api/messages?roomId=&limit=20`. Ordered by `createdAt DESC`, returned reversed; `nextCursor` is the oldest id (`cursor` filters `id < cursor`).
+- Room selection and reconnects both go through `syncRoom` (`features/chat/lib/roomSync.ts`): first `joinRoom` with ack, then fetch. Messages stored after the join ack normally arrive live, so the fetch covers what came before. Live delivery is best-effort (§3.3); anything it misses is picked up only by the next sync (reconnect or re-selecting the room).
+  - Initial: `GET /api/messages?roomId=&limit=20`. Ordered by `createdAt DESC`, returned oldest first. `cursor` filters `id < cursor`, but `nextCursor` is computed after the in-place `reverse()`, so it is the page's **newest** id, not the oldest; "load more" therefore refetches the same page minus one message [code, pre-existing since `e4fd0f1`].
   - Catch-up on reconnect: `GET /api/messages?roomId=&after=<latest known id>` returns newer messages, oldest first, with `hasMore`; the client pages until done.
   - If `joinRoom` fails, history is still loaded and the subscription is retried on the next reconnect.
 - Results are applied only while the same room view is current (`RoomView.seq`), so late responses never land in another room.
@@ -237,7 +238,7 @@ npm run start:dev -w backend             # nest start --watch, :3000. Needs Post
 npm run start -w frontend                # vite, :5173
 ```
 
-- CI (`.github/workflows/main.yml`): Node 20, `actions/*@v4`, `npm ci`, then a `build-and-test` job (build, `npm test`, `npm run typecheck`) and an `integration` job (`npm run test:integration -w backend`).
+- CI (`.github/workflows/main.yml`): `actions/*@v4`, `npm ci`, then a `build-and-test` job on Node 20 (build, `npm test`, `npm run typecheck`) and an `integration` job (`npm run test:integration -w backend`). Testcontainers requires Node >= 22.22 (its `engines` field), so the integration job needs Node 22; the committed workflow (`f4374f3`) still sets 20 there.
 - `npm run test:e2e -w backend` boots the whole `AppModule` without `ignoreEnvFile`, so it pulls in a real Postgres, Kafka, Redis, and a `.env` load. Do not run it; use the integration suite instead.
 
 ### 5.2 Latest results (2026-12-12, branch `fix/local-signup`, with the working tree's uncommitted changes) [ran]
