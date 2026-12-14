@@ -1,31 +1,38 @@
-import { Controller, Get, Post, Query, Body, Request, BadRequestException, ParseIntPipe, Param, Patch, Delete } from "@nestjs/common";
+import { Controller, Get, Post, Query, Body, Request, BadRequestException, ParseIntPipe, Param, Patch, Delete, UseGuards, ValidationPipe } from "@nestjs/common";
 import { MessageService } from "./messages.service";
 import { CreateMessageDto } from "./dto/create-messages.dto";
-import { EventPattern, Payload } from "@nestjs/microservices";
 import { UseInterceptors, UploadedFile } from '@nestjs/common';
 import { diskStorage } from 'multer';
 import { FileInterceptor } from "@nestjs/platform-express";
 import { extname } from 'path';
+import { unlink } from 'fs/promises';
+import { JwtAuthGuard } from '../auth/jwt-auth-guard';
+
 @Controller('messages')
+@UseGuards(JwtAuthGuard)
 export class MessageController {
 	constructor(private readonly messageService: MessageService) { }
 
 	@Get()
 	async getMessagesByRoom(
-		@Query('roomId', ParseIntPipe) roomId: number,  
-		@Query('cursor') cursor: number | undefined, 
-		@Query('limit') limit?: string    
+		@Request() req,
+		@Query('roomId', ParseIntPipe) roomId: number,
+		@Query('cursor', new ParseIntPipe({ optional: true })) cursor?: number,
+		@Query('after', new ParseIntPipe({ optional: true })) afterMessageId?: number,
+		@Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
 	) {
-		const numericLimit = limit  ? parseInt(limit, 10) : 20;
-		console.log('[getMessagesByRoom] Called with roomId:', roomId, 'limit:', numericLimit);
-		const result = await this.messageService.getMessagesByRoom(roomId, cursor, numericLimit);
-		console.log('[getMessagesByRoom] Returning', result.data.length, 'messages');
-		return result;
+		if (afterMessageId !== undefined) {
+			return this.messageService.getMessagesAfter(req.user.id, roomId, afterMessageId, limit ?? 100);
+		}
+		return this.messageService.getMessagesByRoom(req.user.id, roomId, cursor, limit ?? 20);
 	}
 
 	@Post()
-	async createMessage(@Body() createMessageDto: CreateMessageDto) {
-		return this.messageService.createMessage(createMessageDto);
+	async createMessage(
+		@Request() req,
+		@Body(new ValidationPipe({ whitelist: true, transform: true })) createMessageDto: CreateMessageDto,
+	) {
+		return this.messageService.createMessage(req.user.id, createMessageDto);
 	}
 
 	@Get('search')
@@ -91,14 +98,29 @@ export class MessageController {
 		@Request() req,
 		@Body('roomId') roomId: string,
 	) {
-		const isImage = file.mimetype.startsWith('image/');
-		return this.messageService.createFileMessage(
-			req.user.id,
-			parseInt(roomId),
-			`/uploads/messages/${file.filename}`,
-			file.originalname,
-			isImage ? 'image' : 'file',
-			file.mimetype,
-		);
+		if (!file) {
+			throw new BadRequestException('File is required');
+		}
+
+		// Multer has already written the file; remove it when the request is rejected.
+		try {
+			const numericRoomId = Number(roomId);
+			if (!Number.isInteger(numericRoomId) || numericRoomId <= 0) {
+				throw new BadRequestException('roomId must be a positive integer');
+			}
+
+			const isImage = file.mimetype.startsWith('image/');
+			return await this.messageService.createFileMessage(
+				req.user.id,
+				numericRoomId,
+				`/uploads/messages/${file.filename}`,
+				file.originalname,
+				isImage ? 'image' : 'file',
+				file.mimetype,
+			);
+		} catch (error) {
+			await unlink(file.path).catch(() => undefined);
+			throw error;
+		}
 	}
 }

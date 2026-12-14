@@ -34,17 +34,9 @@ docker build -t backend-image:latest -f ./app/backend/Dockerfile .
 # 2. Build Frontend
 echo -e "${BLUE}📦 Building Frontend Image...${NC}"
 
-# Ensure VITE_ variables are handled
-# Check if VITE_GOOGLE_CLIENT_ID is set, otherwise fall back to GOOGLE_CLIENT_ID
-if [ -z "$VITE_GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_ID" ]; then
-    echo -e "${GREEN}✔️ Using GOOGLE_CLIENT_ID as VITE_GOOGLE_CLIENT_ID${NC}"
-    VITE_GOOGLE_CLIENT_ID=$GOOGLE_CLIENT_ID
-fi
-
 # Build frontend with args
 docker build \
     --build-arg VITE_API_URL="$VITE_API_URL" \
-    --build-arg VITE_GOOGLE_CLIENT_ID="$VITE_GOOGLE_CLIENT_ID" \
     -t frontend-image:latest -f ./app/frontend/Dockerfile .
 
 # 3. K8s Setup

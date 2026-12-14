@@ -10,7 +10,9 @@
 		"packages/common-types"
 	],
 	"scripts": {
-		"test": "echo 'Just a place holder for tests' && exit 0"
+		"build": "npm run build -w @chatapp/common-types && npm run build -w backend && npm run build -w frontend",
+		"test": "npm test -w backend && npm test -w frontend",
+		"typecheck": "npm run typecheck -w frontend"
 	},
 	"keywords": [],
 	"author": "Donghan KIM",

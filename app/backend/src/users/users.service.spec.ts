@@ -2,12 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UsersService } from './users.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { User } from './entities/user.entity';
-import { NotFoundException, UnauthorizedException, InternalServerErrorException } from '@nestjs/common';
+import { NotFoundException, ConflictException, InternalServerErrorException } from '@nestjs/common';
 
 describe('UsersService', () => {
   let service: UsersService;
 
   const mockUserRepository = {
+    existsBy: jest.fn().mockResolvedValue(false),
     create: jest.fn(),
     save: jest.fn(),
     find: jest.fn(),
@@ -44,26 +45,36 @@ describe('UsersService', () => {
   // ============================================
   describe('createUser', () => {
     it('should create and return a new user', async () => {
-      const createUserDto = { email: 'test@example.com', password: 'hashedpass', provider: 'local' };
-      const mockUser = { id: 1, ...createUserDto };
+      const createUserDto = { email: '  Test@Example.com  ', password: 'hashedpass', provider: 'local' };
+      const normalizedDto = { ...createUserDto, email: 'test@example.com' };
+      const mockUser = { id: 1, ...normalizedDto };
 
       mockUserRepository.create.mockReturnValue(mockUser);
       mockUserRepository.save.mockResolvedValue(mockUser);
 
       const result = await service.createUser(createUserDto as any);
 
-      expect(mockUserRepository.create).toHaveBeenCalledWith(createUserDto);
+      expect(mockUserRepository.create).toHaveBeenCalledWith(normalizedDto);
       expect(mockUserRepository.save).toHaveBeenCalled();
       expect(result).toEqual(mockUser);
     });
 
-    it('should throw UnauthorizedException when email already exists', async () => {
+    it('should reject a normalized duplicate before saving', async () => {
+      mockUserRepository.existsBy.mockResolvedValueOnce(true);
+
+      await expect(
+        service.createUser({ email: 'Existing@Example.com' } as any),
+      ).rejects.toThrow(ConflictException);
+      expect(mockUserRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should throw ConflictException when a competing signup hits the unique constraint', async () => {
       mockUserRepository.create.mockReturnValue({});
       mockUserRepository.save.mockRejectedValue({ code: '23505' });
 
       await expect(
         service.createUser({ email: 'existing@example.com' } as any),
-      ).rejects.toThrow(UnauthorizedException);
+      ).rejects.toThrow(ConflictException);
     });
 
     it('should throw InternalServerErrorException for other errors', async () => {

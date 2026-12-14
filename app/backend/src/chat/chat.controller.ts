@@ -1,35 +1,31 @@
-import { Controller } from '@nestjs/common';
+import { Controller, Logger } from '@nestjs/common';
 import { EventPattern, Payload } from '@nestjs/microservices';
-import { MessageService } from '../messages/messages.service';
+import { ChatGateway } from './chat.gateway';
+import { MESSAGE_CREATED_TOPIC } from './chat-events';
+import { Message } from '../messages/entities/message.entity';
 
+// Kafka consumer: relays stored messages to the sockets connected to this instance.
+// Persistence happens in the gateway before publishing, so this only broadcasts.
 @Controller()
 export class ChatController {
-    constructor(
-        private readonly messageService: MessageService,
-    ) { }
+  private readonly logger = new Logger(ChatController.name);
 
-    @EventPattern('chat.send')
-    async handleMessageCreate(@Payload() data: any) {
-        console.log(`[Consumer] Received from Kafka: ${JSON.stringify(data)}`);
+  constructor(private readonly chatGateway: ChatGateway) {}
 
-        if (!data.senderId) {
-            console.warn(`[Consumer] Skipping message without senderId: ${JSON.stringify(data)}`);
-            return;
-        }
-
-        const roomId = Number(data.roomId);
-        if (isNaN(roomId)) {
-            console.warn(`[Consumer] Skipping message without roomId: ${JSON.stringify(data)}`);
-            return;
-        }
-        
-        const savedData = await this.messageService.saveMessage(
-            data.content,
-            roomId,
-            data.senderId,
-        );
-
-        console.log(`[Consumer] Saved message: ${JSON.stringify(savedData)}`);
+  @EventPattern(MESSAGE_CREATED_TOPIC)
+  handleMessageCreated(@Payload() payload: unknown) {
+    if (!isStoredMessage(payload)) {
+      this.logger.warn(`Skipping malformed ${MESSAGE_CREATED_TOPIC} event`);
+      return;
     }
+    this.chatGateway.broadcastMessage(payload);
+  }
 }
 
+function isStoredMessage(payload: unknown): payload is Message {
+  if (typeof payload !== 'object' || payload === null) return false;
+  const { id, roomId } = payload as Record<string, unknown>;
+  return (
+    Number.isInteger(id) && Number.isInteger(roomId) && (roomId as number) > 0
+  );
+}

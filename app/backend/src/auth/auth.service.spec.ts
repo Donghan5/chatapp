@@ -1,19 +1,15 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthService } from './auth.service';
 import { LocalService } from './local.service';
-import { GoogleService } from './google.service';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
-import { UnauthorizedException } from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 
 describe('AuthService', () => {
   let service: AuthService;
 
   const mockLocalService = {
-    validateUser: jest.fn(),
-  };
-
-  const mockGoogleService = {
     validateUser: jest.fn(),
   };
 
@@ -30,7 +26,6 @@ describe('AuthService', () => {
       providers: [
         AuthService,
         { provide: LocalService, useValue: mockLocalService },
-        { provide: GoogleService, useValue: mockGoogleService },
         { provide: JwtService, useValue: mockJwtService },
         { provide: UsersService, useValue: mockUsersService },
       ],
@@ -73,7 +68,7 @@ describe('AuthService', () => {
   // login
   // ============================================
   describe('login', () => {
-    it('should return access_token and user', async () => {
+    it('should return accessToken and user', async () => {
       const mockUser = { id: 1, email: 'test@example.com' };
       mockJwtService.sign.mockReturnValue('jwt-token');
 
@@ -84,36 +79,45 @@ describe('AuthService', () => {
         email: 'test@example.com',
       });
       expect(result).toEqual({
-        access_token: 'jwt-token',
+        accessToken: 'jwt-token',
         user: mockUser,
       });
     });
   });
 
-  // ============================================
-  // validateGoogleUser
-  // ============================================
-  describe('validateGoogleUser', () => {
-    it('should return user for valid Google credentials', async () => {
-      const mockUser = { id: 1, email: 'google@example.com' };
-      mockGoogleService.validateUser.mockResolvedValue(mockUser);
+  describe('register', () => {
+    const credentials = {
+      username: 'testuser',
+      email: 'test@example.com',
+      password: 'test-password',
+    };
 
-      const result = await service.validateGoogleUser(
-        'google@example.com',
-        'John',
-        'Doe',
-        'google-123',
-      );
+    it('saves a hashed password and returns a JWT with a sanitized user', async () => {
+      mockUsersService.createUser.mockImplementationOnce(async (user) => ({ id: 1, ...user }));
+      mockJwtService.sign.mockReturnValue('signup-token');
 
-      expect(result).toEqual(mockUser);
+      const session = await service.register(credentials);
+      const [savedUser] = mockUsersService.createUser.mock.calls[0];
+
+      expect(savedUser).toMatchObject({
+        username: credentials.username,
+        email: credentials.email,
+        provider: 'local',
+        profileCompleted: false,
+      });
+      expect(await bcrypt.compare(credentials.password, savedUser.passwordHash)).toBe(true);
+      expect(mockJwtService.sign).toHaveBeenCalledWith({ sub: 1, email: credentials.email });
+      expect(session.accessToken).toBe('signup-token');
+      expect(session.user).not.toHaveProperty('passwordHash');
+      expect(session.user).not.toHaveProperty('password');
     });
 
-    it('should throw UnauthorizedException for invalid Google user', async () => {
-      mockGoogleService.validateUser.mockResolvedValue(null);
-
+    it('rejects passwords that bcrypt would truncate', async () => {
       await expect(
-        service.validateGoogleUser('bad@example.com', 'John', 'Doe', 'bad-id'),
-      ).rejects.toThrow(UnauthorizedException);
+        service.register({ ...credentials, password: '가'.repeat(25) }),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockUsersService.createUser).not.toHaveBeenCalled();
     });
   });
 });

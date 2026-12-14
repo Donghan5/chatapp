@@ -1,21 +1,7 @@
-import React, { useEffect } from 'react';
 import { LoginForm } from '../features/auth/ui/LoginForm';
-import { Link, useSearchParams, useNavigate } from 'react-router-dom';
-import { useAuth } from '../features/auth/hooks/useAuth';
+import { Link } from 'react-router-dom';
 
 export const LoginPage = () => {
-	const [searchParams] = useSearchParams();
-	const navigate = useNavigate();
-	const { loginWithGoogle } = useAuth();
-
-	useEffect(() => {
-		const token = searchParams.get('token');
-		if (token) {
-			localStorage.setItem('jwtToken', token);
-			navigate('/dashboard');
-		}
-	}, [searchParams]);
-
 	return (
 		<div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
 			<div className="w-full max-w-md bg-white p-8 rounded-xl shadow-lg">

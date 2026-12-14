@@ -1,0 +1,38 @@
+import { Logger } from '@nestjs/common';
+import { ChatController } from './chat.controller';
+import { ChatGateway } from './chat.gateway';
+import { createBroadcastConsumerGroupId } from './chat-events';
+
+describe('ChatController (Kafka fan-out consumer)', () => {
+  const chatGateway = { broadcastMessage: jest.fn() };
+  const controller = new ChatController(chatGateway as unknown as ChatGateway);
+
+  afterEach(() => jest.restoreAllMocks());
+  beforeEach(() => chatGateway.broadcastMessage.mockClear());
+
+  it('broadcasts a stored message to its room on this instance', () => {
+    const message = { id: 100, roomId: 10, senderId: 1, content: 'hi' };
+    controller.handleMessageCreated(message);
+    expect(chatGateway.broadcastMessage).toHaveBeenCalledWith(message);
+  });
+
+  it.each([
+    null,
+    'text',
+    { roomId: 10 },
+    { id: 100 },
+    { id: 100, roomId: '10' },
+  ])('ignores malformed event %p', (payload) => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    controller.handleMessageCreated(payload);
+    expect(chatGateway.broadcastMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('createBroadcastConsumerGroupId', () => {
+  it('gives every process its own consumer group so each receives every event', () => {
+    const first = createBroadcastConsumerGroupId();
+    expect(first).toMatch(/^chat-broadcast-/);
+    expect(createBroadcastConsumerGroupId()).not.toBe(first);
+  });
+});

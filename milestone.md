@@ -1,7 +1,6 @@
 📊 Current Implementation Status
 ✅ What's Already Implemented
 Category	Feature	Backend	Frontend
-Auth	Google OAuth Login	✅	✅
 Auth	JWT Authentication	✅	✅
 Auth	Local Login Strategy	✅	✅
 Users	Create/Find User	✅	✅

@@ -8,9 +8,7 @@ import { User } from '../users/entities/user.entity';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { LocalService } from './local.service';
-import { GoogleService } from './google.service';
 import { LocalStrategy } from './local.strategy';
-import { GoogleStrategy } from './google.strategy';
 import { JwtStrategy } from './jwt.strategy';
 import { UsersModule } from 'src/users/users.module';
 
@@ -33,9 +31,7 @@ import { UsersModule } from 'src/users/users.module';
   providers: [
     AuthService,
     LocalService,
-    GoogleService,
     LocalStrategy,
-    GoogleStrategy,
     JwtStrategy,
   ],
   exports: [AuthService, JwtModule],

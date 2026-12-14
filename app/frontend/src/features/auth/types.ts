@@ -10,10 +10,6 @@ export interface LoginRequest {
 	password: string;
 }
 
-export interface GoogleLoginRequest {
-	token: string;
-}
-
 export interface RegisterRequest {
 	username: string;
 	email: string;

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { authApi } from "../api/authApi";
 import type { LoginRequest, RegisterRequest } from "../types";
+import { isSessionRejected } from "../lib/session";
 import { User } from "@chatapp/common-types";
 
 export const useAuth = () => {
@@ -23,8 +24,9 @@ export const useAuth = () => {
         const userData = await authApi.getMe();
         setUser(userData);
       } catch (error) {
-        console.error("Session expired or invalid token");
-        localStorage.removeItem("jwtToken");
+        if (isSessionRejected(error)) {
+          localStorage.removeItem("jwtToken");
+        }
         setUser(null);
       } finally {
         setIsLoading(false);
@@ -45,12 +47,9 @@ export const useAuth = () => {
         localStorage.setItem("jwtToken", response.accessToken);
       }
       setUser(response.user);
-      console.log("Login successful: ", response.user);
 
       navigate("/dashboard");
     } catch (err: any) {
-      console.error(err);
-
       const message = err.response?.data?.message || "Login failed";
       setError(message);
     } finally {
@@ -71,19 +70,11 @@ export const useAuth = () => {
       setUser(response.user);
       navigate("/dashboard");
     } catch (err: any) {
-      console.error(err);
-
-      const message = err.response?.data?.message || "Registration failed";
-      setError(message);
+      const message = err.response?.data?.message;
+      setError(Array.isArray(message) ? message.join(". ") : message || "Registration failed");
     } finally {
       setIsLoading(false);
     }
-  };
-
-  // For google login, we don't have a form data, we only have a token
-  const loginWithGoogle = async (token: string) => {
-    localStorage.setItem("jwtToken", token);
-    window.location.href = "/dashboard";
   };
 
   const logout = async () => {
@@ -99,7 +90,6 @@ export const useAuth = () => {
   return {
     user,
     login,
-    loginWithGoogle,
     logout,
     isLoading,
     error,
