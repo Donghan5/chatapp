@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: frontend-deployment
 spec:
-  replicas: 1
+  replicas: 3
   selector:
     matchLabels:
       app: frontend
@@ -13,11 +13,11 @@ spec:
         app: frontend
     spec:
       containers:
-      - name: frontend
-        image: frontend-image:latest
-        imagePullPolicy: IfNotPresent
-        ports:
-        - containerPort: 80
-        env:
-        - name: REACT_APP_BACKEND_URL
-          value: "http://backend-service:3000"
+        - name: frontend
+          image: frontend-image:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          env:
+            - name: REACT_APP_BACKEND_URL
+              value: "http://backend-service:3000"
