@@ -1,9 +1,15 @@
-import type { INestApplication } from '@nestjs/common';
+import { NotFoundException, type INestApplication } from '@nestjs/common';
 import type { Server } from 'node:http';
 import request from 'supertest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { UsersService } from '../users/users.service';
+import {
+  jwtTestImports,
+  jwtTestProviders,
+  signTestToken,
+} from './testing/jwt-test-auth';
 
 describe('AuthController', () => {
   let server: Server;
@@ -17,11 +23,17 @@ describe('AuthController', () => {
     validateLocalUser: jest.fn(),
     register: jest.fn(),
   };
+  const mockUsersService = {
+    getMyProfile: jest.fn(),
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
+      imports: jwtTestImports,
       controllers: [AuthController],
       providers: [
+        ...jwtTestProviders,
+        { provide: UsersService, useValue: mockUsersService },
         {
           provide: AuthService,
           useValue: mockAuthService,
@@ -32,7 +44,7 @@ describe('AuthController', () => {
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
     await app.init();
-    server = app.getHttpServer<Server>();
+    server = app.getHttpServer() as Server;
     controller = module.get<AuthController>(AuthController);
     authService = module.get<AuthService>(AuthService);
   });
@@ -72,14 +84,31 @@ describe('AuthController', () => {
   // ============================================
   // GET /auth/me
   // ============================================
-  describe('getProfile', () => {
-    it('should return the authenticated user', () => {
-      const mockUser = { id: 1, email: 'test@example.com', username: 'testuser' };
-      const req = { user: mockUser };
+  describe('GET /api/auth/me', () => {
+    it('rejects requests without a token', async () => {
+      await request(server).get('/api/auth/me').expect(401);
+      expect(mockUsersService.getMyProfile).not.toHaveBeenCalled();
+    });
 
-      const result = controller.getProfile(req);
+    it('returns the stored profile of the token owner, not just the token claims', async () => {
+      const profile = { id: 1, email: 'user1@example.com', username: 'testuser', profileCompleted: false };
+      mockUsersService.getMyProfile.mockResolvedValue(profile);
 
-      expect(result).toEqual(mockUser);
+      await request(server)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${signTestToken(1)}`)
+        .expect(200, profile);
+
+      expect(mockUsersService.getMyProfile).toHaveBeenCalledWith(1);
+    });
+
+    it('does not restore a session for a deleted account', async () => {
+      mockUsersService.getMyProfile.mockRejectedValue(new NotFoundException('User not found'));
+
+      await request(server)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${signTestToken(1)}`)
+        .expect(404);
     });
   });
 

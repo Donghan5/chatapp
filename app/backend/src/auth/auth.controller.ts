@@ -2,10 +2,14 @@ import { Controller, UseGuards, Post, Request, Get, Body, ValidationPipe } from 
 import { AuthService } from './auth.service';
 import { AuthGuard } from '@nestjs/passport';
 import { RegisterDto } from './dto/register.dto';
+import { UsersService } from '../users/users.service';
 
 @Controller('auth')
 export class AuthController {
-	constructor(private authService: AuthService) {}
+	constructor(
+		private authService: AuthService,
+		private usersService: UsersService,
+	) {}
 
 	@UseGuards(AuthGuard('local'))
 	@Post('login')
@@ -15,8 +19,10 @@ export class AuthController {
 
 	@UseGuards(AuthGuard('jwt'))
 	@Get('me')
+	// Loaded from the database so the session restores the full profile, and a token
+	// that outlived its account is rejected instead of restoring a ghost session.
 	getProfile(@Request() req) {
-		return req.user;
+		return this.usersService.getMyProfile(req.user.id);
 	}
 
 	@Post('register')
