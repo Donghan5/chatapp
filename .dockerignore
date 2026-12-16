@@ -1,0 +1,13 @@
+# Real environment files and secrets must never enter an image.
+**/.env
+**/.env.*
+k8s/secret.yaml
+
+.git
+.cache
+**/node_modules
+**/dist
+**/coverage
+**/uploads
+# With a stale tsbuildinfo and no dist, tsc believes the output exists and emits nothing.
+**/*.tsbuildinfo

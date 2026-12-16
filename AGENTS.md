@@ -23,7 +23,8 @@ Where the README and the code disagree, this file follows **the code and the com
 - DB initialization, seeding, and migration checks happen **only inside a dedicated test DB that the test runner creates and destroys**. The integration suite (§5.3) is that setup. When it cannot run (e.g. no Docker), record DB-dependent checks as unverified.
 - Scripts that need the user's confirmation before you run them:
   - `start-dev-env.sh`: removes the `pg-chatapp`, `redis`, and `kafka` containers with `docker rm -f` and starts new ones. Any existing local DB is lost.
-  - `make clean`, `make k8s-deploy`, `make all`: delete or apply cluster resources.
+  - `make deploy`, `make restart`, `make undeploy`: change whatever cluster the current context points to.
+- `make demo` and `make k8s-demo` use their own throwaway databases with no `.env`. Agents may run them, and check them only through the app (`make demo-check`).
 
 ### 1.2 Never read real `.env` files
 
@@ -31,14 +32,13 @@ Where the README and the code disagree, this file follows **the code and the com
   - Always exclude them when searching the repo, e.g. `grep -r ... --exclude='.env*'` or `rg ... -g '!.env*'`.
   - `.env.example` may be read. Use only the variable names, and never copy its values into docs or logs.
 - **Do not run existing scripts that load a real `.env` into the shell.**
-  - `deploy.sh` runs `. .env` and calls `kubectl create secret --from-env-file=.env`.
-  - The `Makefile` targets `check-env`, `k8s-deploy`, and `all` assume `.env` exists.
+  - `make deploy` (also `deploy.sh`, `scripts/k8s-deploy.sh deploy`) reads four keys from `.env` into a cluster secret.
 - Some code paths load `.env` **implicitly** [code]:
   - `ConfigModule.forRoot()` in `app/backend/src/app.module.ts` loads `.env` from the current working directory by default. Running the backend server, or a test that imports `AppModule` (`test/app.e2e-spec.ts`), from a directory that holds a real `.env` pulls its values into the process.
   - `app/backend/src/data-source.ts` begins with `import 'dotenv/config'`. Do not run the TypeORM CLI against it.
   - Before running these entry points, make sure a real `.env` cannot be loaded (for example `ignoreEnvFile` in tests), and use only pre-injected environment variables or test values. If that is not possible, do not run them; record the check as unverified.
 - Get the variable names you need from `.env.example`, the config code, and the `k8s/` manifests (§4). When a setting is missing, record **only the variable name and the affected checks**. Never print values or the full environment (`env`, `printenv`).
-- Be careful with the backend Docker image. `app/backend/Dockerfile` copies the repo root with `COPY . .` and there is no `.dockerignore` [code], so a real `.env` at the root ends up inside the image. Talk to the user before building or deploying images.
+- `.dockerignore` keeps `.env` files and `k8s/secret.yaml` out of image builds. Do not weaken it. Talk to the user before pushing or deploying images.
 
 ### 1.3 Other working rules
 
@@ -78,11 +78,13 @@ Infrastructure files
 
 | File | Contents |
 |---|---|
-| `app/backend/Dockerfile` | `node:20-alpine`, copies the whole root → `npm install` → `nest build` → `npm run start:prod` |
+| `app/backend/Dockerfile` | `node:20-alpine`, `npm ci` → `nest build` → `node dist/main` as user `node`. Dev dependencies stay because runtime packages are listed there |
 | `app/frontend/Dockerfile` | Build stage + `nginx:alpine`. `nginx.conf` proxies `/api/` and `/socket.io/` to `backend-service:3000` |
 | `k8s/*.yaml` | backend, frontend (LoadBalancer :80), postgres (1Gi PVC), kafka (single-node KRaft), redis (replicas 3), configmap `app-config` |
-| `Makefile` | `build`, `k8s-deploy`, `all`, `clean`, `restart-backend` |
-| `deploy.sh` | Loads `.env`, builds images, creates a secret, deploys. **Do not run** (§1.2) |
+| `Makefile` | `make` lists targets: demo, Kubernetes, development |
+| `demo/` | `compose.yaml` (standalone demo stack) and `check.mjs` (end-to-end check run inside the backend image) |
+| `scripts/` | `k8s-deploy.sh` (images, secret, infra, Kafka topic, rollout, check) and `docker-config.sh` (bypasses a missing Docker credential helper) |
+| `deploy.sh` | Alias for `make deploy`. **Do not run** (§1.2) |
 | `start-dev-env.sh` | Local Postgres 15, Redis, and Kafka containers plus topic creation. **Needs user confirmation** (§1.1) |
 | `local_build/` | Stale scripts. `run_backend.sh` runs a nonexistent `dist/index.js` |
 | `.github/workflows/main.yml` | `npm ci` → build → `npm test` → typecheck on Node 20, plus a Testcontainers integration job (§5.1) |
@@ -187,24 +189,14 @@ Values are never recorded. The table is keyed on the names the code actually rea
 |---|---|---|---|
 | `PORT` | `main.ts` (default 3000) | missing (only `BACKEND_PORT`) | missing (configmap has only `BACKEND_PORT`) → runs on the default 3000 |
 | `DB_HOST`, `DB_PORT` | `app.module.ts`, `data-source.ts` | present | configmap |
-| `DB_USERNAME`, `DB_DATABASE` | `app.module.ts` | **missing** (only `DB_USER`, `DB_NAME`) | **missing** (postgres reads `DB_USER`, `DB_NAME` from the secret) → the app tries the defaults `chatapp_user` / `chatapp_db` |
+| `DB_USERNAME`, `DB_DATABASE` | `app.module.ts` | **missing** (only `DB_USER`, `DB_NAME`) | `backend-deployment.yaml`, from `DB_USER` / `DB_NAME` in the secret |
 | `DB_PASSWORD` | `app.module.ts`, `data-source.ts` | present | secret `app-secrets` |
 | `DB_USER`, `DB_NAME` | `data-source.ts`, postgres manifest | present | secret `app-secrets` |
 | `JWT_SECRET` | `auth.module.ts`, `jwt.strategy.ts` (throws at startup if missing), `ws-jwt-guard.ts`, `chat.gateway.ts` | **missing** (only `JWT_SECRET_KEY`) | secret [unverified] |
 | `KAFKA_BROKERS` | `main.ts`, `chat.module.ts` (default `localhost:9092`) | **missing** | configmap |
 | `REDIS_HOST`, `REDIS_PORT` | `chat.service.ts` (default `localhost:6379`) | **missing** | configmap |
 
-Secret names also disagree:
-
-- The manifests reference `app-secrets`.
-- The `Makefile` applies `k8s/secret.yaml`, which is git-ignored.
-- `deploy.sh` creates `backend-secret`.
-
-Image names disagree too:
-
-- The manifests use `backend-image:latest` and `frontend-image:latest`.
-- `deploy.sh` builds with the same names as the manifests.
-- The `Makefile` builds `backend:latest` and `frontend:latest`.
+In Kubernetes, `scripts/k8s-deploy.sh` creates `app-secrets` with `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and `JWT_SECRET` (falling back to `JWT_SECRET_KEY`). `k8s/backend-deployment.yaml` maps the DB names to `DB_USERNAME` and `DB_DATABASE`. Manifests name `backend-image:latest` and `frontend-image:latest`; the script replaces them with tags based on the image id.
 
 ---
 
@@ -249,16 +241,14 @@ npm run start -w frontend                # vite, :5173
 | `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
 | `npm test` | Backend jest 17 suites / 179 tests passed; frontend vitest 7 files / 35 tests passed |
 | `npm run typecheck` | Success (exit 0) |
+| `make demo` | Images built; sign-up, DM, live delivery, and history passed through nginx |
 | `npx eslint "src/**/*.ts"` (before the M0 changes) | 1527 problems, 1379 auto-fixable; not run in CI |
 | `npm run test:integration -w backend` | 3 suites / 24 tests passed (Docker 29.10, empty `DOCKER_CONFIG`) |
 
 Not verified [unverified]
 
 - Starting the backend server and real HTTP / Socket.IO behavior outside the integration suite
-- Docker image builds
-  - The frontend Dockerfile runs `npm install` without copying the root `package.json`, so dependencies may not get installed.
-  - The backend Dockerfile has the `.env` inclusion risk from §1.2.
-- k8s deployment, including Kafka topic auto-creation
+- Deployment to a real cluster (`make deploy`, `make k8s-demo`): `kubectl` and `kind` were not installed; only the script logic was checked with stubs
 - Serving uploaded files: uploads are saved under `./uploads/...`, but no Nest static-serving setup was found
 
 ### 5.3 Test DB (integration suite) [code]

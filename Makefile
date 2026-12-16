@@ -1,38 +1,85 @@
-.PHONY: all build build-backend build-frontend k8s-deploy clean restart-backend
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
 
-# 1. 환경 변수 파일 체크 (.env 하나만 있으면 됨)
-check-env:
-	@if [ ! -f .env ]; then \
-		echo "❌ .env file not found!"; \
-		exit 1; \
-	fi
+DEMO_PORT     ?= 8080
+K8S_PORT      ?= 8081
+KIND_CLUSTER  ?= chatapp-demo
+NAMESPACE     ?= default
+ENV_FILE      ?= .env
+KUBE_CONTEXT  ?=
+REGISTRY      ?=
+CONFIRM       ?=
+export DEMO_PORT KIND_CLUSTER NAMESPACE ENV_FILE KUBE_CONTEXT REGISTRY CONFIRM
 
-# 2. 백엔드 빌드 (이미지 이름을 backend:latest로 통일)
-build-backend:
-	@echo "🚢 Building Backend Image..."
-	docker build -t backend:latest -f ./app/backend/Dockerfile .
+# Work around a Docker credential helper that is configured but not installed.
+DOCKER_CONFIG_OVERRIDE := $(shell scripts/docker-config.sh)
+ifneq ($(DOCKER_CONFIG_OVERRIDE),)
+export DOCKER_HOST ?= $(shell docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)
+export DOCKER_CONFIG := $(DOCKER_CONFIG_OVERRIDE)
+endif
 
-build-frontend:
-	@echo "🚢 Building Frontend Image..."
-	docker build --network=host -t frontend:latest -f ./app/frontend/Dockerfile .
+# --env-file /dev/null: Compose must not pick up a real .env.
+COMPOSE := docker compose --env-file /dev/null -f demo/compose.yaml
+KUBECTL := kubectl $(if $(KUBE_CONTEXT),--context $(KUBE_CONTEXT)) --namespace $(NAMESPACE)
+KIND_KUBECTL := kubectl --context kind-$(KIND_CLUSTER) --namespace $(NAMESPACE)
 
-build: build-backend build-frontend
+.PHONY: help
+help: ## Show this help
+	@awk 'BEGIN {FS = ":.*## "} /^##@/ {printf "\n%s\n", substr($$0, 5)} /^[a-z0-9-]+:.*## / {printf "  make %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-k8s-deploy: check-env
-	@echo "🚀 Applying Kubernetes Manifests..."
-	@# 1) ConfigMap/Secret 먼저 적용 (순서 중요)
-	kubectl apply -f ./k8s/secret.yaml || echo "⚠️ secret.yaml이 없다면 .env 기반 생성 로직 필요"
-	kubectl apply -f ./k8s/postgres-pvc.yaml
-	@# 2) 나머지 배포
-	kubectl apply -f ./k8s/
+##@ Local demo (needs Docker only)
+.PHONY: demo demo-check demo-logs demo-status demo-down
+demo: ## Build and start the whole app, create demo accounts, send a test message
+	$(COMPOSE) up --build --detach --wait --wait-timeout 300
+	@$(MAKE) --no-print-directory demo-check
+	@echo "Open http://localhost:$(DEMO_PORT)   (stop with: make demo-down)"
 
-all: build k8s-deploy
-	@echo "✅ All processes finished successfully."
+demo-check: ## Re-run the end-to-end check against the running demo
+	@$(COMPOSE) exec -T backend node /usr/src/app/demo/check.mjs http://frontend --seed
 
-clean:
-	@echo "🔥 Cleaning up Kubernetes resources..."
-	kubectl delete -f ./k8s/
+demo-logs: ## Follow the demo's app logs
+	$(COMPOSE) logs --follow backend frontend
 
-restart-backend: build-backend
-	@echo "🔄 Restarting Backend Pod..."
-	kubectl delete pod -l app=backend
+demo-status: ## Show the demo's containers
+	$(COMPOSE) ps
+
+demo-down: ## Stop the demo and delete its data
+	$(COMPOSE) down --volumes --remove-orphans
+
+##@ Kubernetes
+.PHONY: k8s-demo k8s-demo-open k8s-demo-down deploy deploy-status restart undeploy
+k8s-demo: ## Deploy to a local kind cluster with generated secrets (needs kind, kubectl)
+	@scripts/k8s-deploy.sh demo
+	@echo "Run: make k8s-demo-open   (remove with: make k8s-demo-down)"
+
+k8s-demo-open: ## Serve the kind deployment on http://localhost:8081 until Ctrl+C
+	$(KIND_KUBECTL) port-forward service/frontend-service $(K8S_PORT):80
+
+k8s-demo-down: ## Delete the kind cluster and its data
+	kind delete cluster --name $(KIND_CLUSTER)
+
+deploy: ## Deploy to the current context using ENV_FILE (options: KUBE_CONTEXT REGISTRY NAMESPACE)
+	@scripts/k8s-deploy.sh deploy
+
+deploy-status: ## Show deployments, pods and services
+	$(KUBECTL) get deployments,pods,services
+
+restart: ## Restart the app pods, e.g. after changing a secret
+	$(KUBECTL) rollout restart deployment/backend-deployment deployment/frontend-deployment
+
+undeploy: ## Remove the app and its services; keeps the database volume and secret
+	@read -r -p "Remove chatapp from context '$(or $(KUBE_CONTEXT),$(shell kubectl config current-context 2>/dev/null))', namespace '$(NAMESPACE)'? [y/N] " answer; \
+	  [[ "$$answer" =~ ^[Yy]$$ ]] || { echo cancelled; exit 1; }
+	$(KUBECTL) delete --ignore-not-found $(foreach f,$(filter-out k8s/secret.yaml k8s/postgres-pvc.yaml,$(wildcard k8s/*.yaml)),-f $(f))
+
+##@ Development
+.PHONY: install check test-integration
+install: ## Install dependencies from the lockfile
+	npm ci
+
+check: ## Unit tests and type check
+	npm test
+	npm run typecheck
+
+test-integration: ## Integration tests against throwaway containers
+	npm run test:integration -w backend

@@ -9,7 +9,7 @@
 |---|---|---|
 | M0 | 긴급 결함 제거 | 구현 완료, 머지 전 (`fix/m0-critical-defects`) |
 | M1 | 보안 기본선 | 예정 |
-| M2 | 데이터와 배포 기반 | 예정 |
+| M2 | 데이터와 배포 기반 | 일부 완료 |
 | M3 | 제품 기능 완성 | 예정 |
 | M4 | 운영과 확장 | 예정 |
 
@@ -43,10 +43,13 @@
 - [ ] 초기 스키마 마이그레이션을 만들고 `synchronize: true`를 끈다. 기존 DB 적용은 사용자가 한다.
 - [ ] 메시지가 있는 방 삭제와 사용자 탈퇴가 외래 키에 막히지 않도록 삭제 정책을 정한다.
 - [ ] `(roomId, id)` 인덱스를 추가하고, 방 목록의 N+1 쿼리와 DM 중복 생성 경쟁을 해결한다.
-- [ ] `.dockerignore`, `npm ci`, 멀티스테이지, non-root로 이미지를 정리한다. 지금은 `.env`가 이미지에 들어갈 수 있다.
+- [x] `.dockerignore`로 `.env`가 이미지에 들어가지 않게 하고, `npm ci`와 non-root(백엔드)를 적용한다.
+- [ ] 백엔드 이미지를 멀티스테이지로 줄인다.
+- [x] `make demo`로 격리된 데모를 띄우고 실제 채팅까지 확인한다.
+- [ ] `make deploy`, `make k8s-demo`를 실제 클러스터에서 검증한다. 스크립트는 작성했다.
 - [ ] 런타임에 쓰는 `bcrypt`, `kafkajs`, `@nestjs/microservices`, `passport-local`을 `dependencies`로 옮긴다.
-- [ ] 시크릿(`backend-secret`/`app-secrets`), 이미지, DB 변수 이름을 통일한다.
-- [ ] 헬스체크, 리소스 제한, graceful shutdown을 추가한다.
+- [x] 시크릿, 이미지, DB 변수 이름을 배포 스크립트와 매니페스트에서 맞춘다.
+- [ ] liveness 프로브, 리소스 제한, graceful shutdown을 추가한다. (readiness는 적용)
 - [ ] `main` 브랜치를 보호하고 CI에 린트와 이미지 빌드를 넣는다.
 
 **완료 기준:** 빈 클러스터에 명령 하나로 배포되고, 빈 DB가 마이그레이션만으로 구성된다.

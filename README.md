@@ -39,75 +39,61 @@ This is a monorepo workspace managed by npm:
 │   └── backend/        # Node.js/NestJS API & WebSocket server
 ├── packages/
 │   └── common-types/   # Shared TypeScript definitions
+├── demo/               # Docker Compose demo and end-to-end check
 ├── k8s/                # Kubernetes manifests
+├── scripts/            # Deployment scripts used by make
 ├── Makefile            # Project management commands
 └── package.json        # Workspace configuration
 ```
 
 ## 🏁 Getting Started
 
-### Prerequisites
-- **Node.js** (v20+ recommended)
-- **Docker** & **Docker Compose**
-- **Kubernetes Cluster** (e.g., Minikube, Docker Desktop K8s)
-- **Make**
+Run `make` to list every command.
 
-### Installation
+### Try the demo
 
-1.  **Clone the repository:**
-    ```bash
-    git clone <repository-url>
-    cd chatapp
-    ```
-
-2.  **Install dependencies:**
-    ```bash
-    npm install
-    ```
-
-3.  **Setup Environment Variables:**
-    - Copy `.env.example` to `.env` in the root and subdirectories (`app/backend`, `app/frontend`) if needed.
-    - `cp .env.example .env`
-
-### Running the Application
-
-#### Local Development (Monorepo)
-You can run the frontend and backend in development mode:
+Needs only Docker with Compose.
 
 ```bash
-# In one terminal
-npm run dev -w app/backend
-
-# In another terminal
-npm run dev -w app/frontend
+make demo        # build, start, create demo accounts, send a test message
+make demo-down   # stop and delete the demo's data
 ```
 
-#### Docker Build
-Build the container images:
+Open http://localhost:8080 and log in as `alice@example.com` or `bob@example.com` (password `demo-password`). Use a private window for the second account. Set `DEMO_PORT` if 8080 is taken. The demo reads no `.env` and publishes its port on localhost only.
+
+### Deploy to Kubernetes
+
+Needs `kubectl`, and `kind` for the local variant.
 
 ```bash
-make build
+make k8s-demo        # local kind cluster, generated secrets, demo accounts
+make k8s-demo-open   # serve it on http://localhost:8081
+make k8s-demo-down   # delete the cluster
+
+make deploy                                          # current context, asks first
+make deploy KUBE_CONTEXT=prod REGISTRY=ghcr.io/you   # remote cluster, pushes images
+make undeploy                                        # keeps the database volume and secret
 ```
 
-#### Deployment
-You can deploy the application to your local K8s cluster:
+`make deploy` takes `DB_USER`, `DB_PASSWORD`, `DB_NAME` and `JWT_SECRET` from `.env` (or `ENV_FILE=...`) and stores only those in the cluster. Postgres keeps the password it was first started with, so changing `DB_PASSWORD` later does not change the database.
+
+### Develop
 
 ```bash
-make all
-```
-
-To clean up:
-```bash
-make clean
+make install            # npm ci
+make check              # unit tests and type check
+make test-integration   # real Postgres, Redis and Kafka in throwaway containers
+npm run start:dev -w backend   # :3000, needs Postgres, Redis and Kafka
+npm run start -w frontend      # :5173
 ```
 
 ## 📊 Current State Resume
 
 - **Architecture**: Monorepo structure established with `npm workspaces`.
 - **Frontend**: React app initialized with Vite and TailwindCSS.
-- **Backend**: Fastify server setup with TypeScript, basic structure for routes/controllers.
+- **Backend**: NestJS server with HTTP, Socket.IO and Kafka.
 - **Infrastructure**: Dockerfiles created for both services. Makefile and K8s manifests ready for local deployment.
-- **Dependencies**: Key libraries installed (pg, kafkajs, fastify).
+- **Dependencies**: Key libraries installed (pg, kafkajs, NestJS).
 
 ## Future Plans
 

@@ -9,3 +9,5 @@ app/frontend/.env
 app/backend/.env
 .aider*
 k8s/secret.yaml
+
+.cache/
