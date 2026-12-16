@@ -106,7 +106,8 @@ Infrastructure files
 ### 3.2 Chat rooms and membership [code]
 
 - One membership policy: `ChatRoomService.isRoomMember` / `assertRoomMember`. It is applied to `GET /api/chat-rooms/:id`, `POST /api/chat-rooms/:id/invite` (inviter), `GET /api/messages`, message create/upload/reactions, and the socket events `joinRoom`, `sendMessage`, `typing`, `markAsRead` (the gateway wraps it as a `WsException`).
-- Only the creator can delete or update a room. Only admins can kick members or change roles (`ForbiddenException`).
+- Every emit to a room goes through `ChatGateway.emitToRoomMembers`, which first removes sockets whose user is no longer a member. HTTP leave/kick does not touch sockets itself. If the membership query fails, nothing is sent.
+- Only the creator can delete or update a room. `PATCH /api/chat-rooms/:id` accepts only `name` and `description`. Only admins can kick members or change roles (`ForbiddenException`).
 - `POST /api/chat-rooms/dm` exists (`findOrCreateDMRoom`).
 - `leaveRoom` (socket) does not check membership; it only leaves the Socket.IO room.
 
@@ -241,15 +242,15 @@ npm run start -w frontend                # vite, :5173
 - CI (`.github/workflows/main.yml`): `actions/*@v4`, `npm ci`, then a `build-and-test` job on Node 20 (build, `npm test`, `npm run typecheck`) and an `integration` job (`npm run test:integration -w backend`). Testcontainers requires Node >= 22.22 (its `engines` field), so the integration job needs Node 22; the committed workflow (`f4374f3`) still sets 20 there.
 - `npm run test:e2e -w backend` boots the whole `AppModule` without `ignoreEnvFile`, so it pulls in a real Postgres, Kafka, Redis, and a `.env` load. Do not run it; use the integration suite instead.
 
-### 5.2 Latest results (2026-12-12, branch `fix/local-signup`, with the working tree's uncommitted changes) [ran]
+### 5.2 Latest results (2026-12-16, branch `fix/m0-critical-defects`) [ran]
 
 | Command | Result |
 |---|---|
 | `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
-| `npm test` | Backend jest 16 suites / 166 tests passed; frontend vitest 6 files / 32 tests passed |
+| `npm test` | Backend jest 16 suites / 173 tests passed; frontend vitest 7 files / 35 tests passed |
 | `npm run typecheck` | Success (exit 0) |
-| `npx eslint src/chat/chat.gateway.ts src/chat/chat.gateway.spec.ts` | 300 problems, mostly `prettier/prettier` on tab-indented files. Repo-wide lint was not rerun |
-| `npm run test:integration -w backend` | **Not run**: Docker is not available in this environment |
+| `npx eslint "src/**/*.ts"` (before the M0 changes) | 1527 problems, 1379 auto-fixable; not run in CI |
+| `npm run test:integration -w backend` | 3 suites / 24 tests passed (Docker 29.10, empty `DOCKER_CONFIG`) |
 
 Not verified [unverified]
 
@@ -264,6 +265,7 @@ Not verified [unverified]
 
 - `app/backend/test/integration/` (`test/jest-integration.json`). `global-setup.ts` starts throwaway Postgres 15, Redis 7, and Kafka (KRaft) containers with Testcontainers, creates the `chat.message.create` topic, and passes connection details only through `IT_*` variables. `global-teardown.ts` destroys them.
 - `chat-app.ts` builds the app with `ConfigModule.forRoot({ ignoreEnvFile: true })` and test-only values. It does not import `data-source.ts`.
+- If Testcontainers fails with `docker-credential-desktop.exe ENOENT`, set `DOCKER_CONFIG` to an empty directory; only public images are pulled.
 - Suites: `migration.int-spec.ts` (migration up/down on a fresh schema), `message-delivery.int-spec.ts` (idempotency, outbox queries, catch-up), `chat-flow.int-spec.ts` (two app instances over Kafka: join ack, save + ack + cross-instance delivery, deduplicated retries, non-member rejection, outbox recovery, reconnect catch-up).
 - New DB-dependent checks belong here, never against an existing DB (§1.1).
 
@@ -295,7 +297,7 @@ Not verified [unverified]
 **Input validation and error handling**
 
 - Validate HTTP and Socket.IO input at runtime.
-  - There is currently no global `ValidationPipe`, so the class-validator DTOs are not actually enforced.
+  - HTTP: `main.ts` installs the global pipe from `src/common/validation.ts` (`whitelist: true`, no transform). Properties without a class-validator decorator are dropped, so decorate every DTO field.
   - Socket payloads have type annotations only, with no validation.
 - After validation, use narrow types internally.
 - Handle failure conditions first (early return / throw) to reduce nesting.
