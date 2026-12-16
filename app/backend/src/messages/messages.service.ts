@@ -220,11 +220,12 @@ export class MessageService {
   }
 
   // Scoped to the room so a member cannot change read state of messages in other rooms.
+  // Deleted messages are excluded: overwriting their status would bring them back.
   async markAsRead(roomId: number, messageIds: number[]): Promise<void> {
     if (messageIds.length === 0) return;
 
     await this.messageRepository.update(
-      { id: In(messageIds), roomId, status: Not(MessageStatus.READ) },
+      { id: In(messageIds), roomId, status: In([MessageStatus.SENT, MessageStatus.DELIVERED]) },
       { status: MessageStatus.READ, readAt: new Date() }
     );
   }
@@ -234,9 +235,12 @@ export class MessageService {
       .innerJoin('msg.room', 'room')
       .innerJoin('room.participants', 'p', 'p.userId = :userId', { userId })
       .where("msg.search_vector @@ plainto_tsquery('english', :query)", { query })
+      .andWhere('msg.status != :deletedStatus', { deletedStatus: MessageStatus.DELETED })
       .orderBy("ts_rank(msg.search_vector, plainto_tsquery('english', :query))", 'DESC')
       .addOrderBy('msg.createdAt', 'DESC')
-      .take(50);
+      // Not take(): with joins it cannot order by an expression. The participant join
+      // matches at most one row per message, so limit() counts messages.
+      .limit(50);
 
     if (roomId) {
       qb.andWhere('msg.roomId = :roomId', { roomId });
@@ -248,7 +252,7 @@ export class MessageService {
 
   async editMessage(userId: number, messageId: number, newContent: string): Promise<Message> {
       const message = await this.messageRepository.findOne({
-          where: { id: messageId, senderId: userId },
+          where: { id: messageId, senderId: userId, status: Not(MessageStatus.DELETED) },
       });
 
       if (!message) {

@@ -10,9 +10,9 @@ describe('ChatController (Kafka fan-out consumer)', () => {
   afterEach(() => jest.restoreAllMocks());
   beforeEach(() => chatGateway.broadcastMessage.mockClear());
 
-  it('broadcasts a stored message to its room on this instance', () => {
+  it('broadcasts a stored message to its room on this instance', async () => {
     const message = { id: 100, roomId: 10, senderId: 1, content: 'hi' };
-    controller.handleMessageCreated(message);
+    await controller.handleMessageCreated(message);
     expect(chatGateway.broadcastMessage).toHaveBeenCalledWith(message);
   });
 
@@ -22,9 +22,9 @@ describe('ChatController (Kafka fan-out consumer)', () => {
     { roomId: 10 },
     { id: 100 },
     { id: 100, roomId: '10' },
-  ])('ignores malformed event %p', (payload) => {
+  ])('ignores malformed event %p', async (payload) => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    controller.handleMessageCreated(payload);
+    await controller.handleMessageCreated(payload);
     expect(chatGateway.broadcastMessage).not.toHaveBeenCalled();
   });
 });

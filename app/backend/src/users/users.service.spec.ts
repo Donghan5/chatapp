@@ -2,7 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { UsersService } from './users.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { User } from './entities/user.entity';
-import { NotFoundException, ConflictException, InternalServerErrorException } from '@nestjs/common';
+import { BadRequestException, NotFoundException, ConflictException, InternalServerErrorException } from '@nestjs/common';
 
 describe('UsersService', () => {
   let service: UsersService;
@@ -141,6 +141,18 @@ describe('UsersService', () => {
       await service.updateProfile(1, { username: 'newname' });
 
       expect(mockUserRepository.update).toHaveBeenCalledWith(1, { username: 'newname' });
+    });
+
+    it('never writes email or credentials', async () => {
+      mockUserRepository.update.mockClear();
+      const forbidden = { email: 'other@example.com', passwordHash: 'x', id: 2 };
+
+      await service.updateProfile(1, { username: 'newname', ...forbidden } as any);
+      expect(mockUserRepository.update).toHaveBeenCalledWith(1, { username: 'newname' });
+
+      mockUserRepository.update.mockClear();
+      await expect(service.updateProfile(1, forbidden as any)).rejects.toThrow(BadRequestException);
+      expect(mockUserRepository.update).not.toHaveBeenCalled();
     });
   });
 

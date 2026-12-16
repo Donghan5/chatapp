@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MessageService } from '../../src/messages/messages.service';
 import { Message } from '../../src/messages/entities/message.entity';
@@ -240,5 +240,30 @@ describe('Message delivery on a real database', () => {
         messageService.getMessagesAfter(outsider.id, room.id, 0, 100),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
+  });
+
+  it('keeps a deleted message deleted and out of search', async () => {
+    const [deleted, kept] = await dataSource.getRepository(Message).save([
+      { content: 'pineapple one', senderId: users[0].id, roomId: room.id },
+      { content: 'pineapple two', senderId: users[0].id, roomId: room.id },
+    ]);
+    // The trigger that fills search_vector lives in a migration, not in the entity schema.
+    await dataSource.query(
+      `UPDATE messages SET search_vector = to_tsvector('english', content) WHERE id = ANY($1)`,
+      [[deleted.id, kept.id]],
+    );
+    await messageService.deleteMessage(users[0].id, deleted.id);
+
+    await messageService.markAsRead(room.id, [deleted.id, kept.id]);
+
+    const statusOf = async (id: number) =>
+      (await dataSource.getRepository(Message).findOneByOrFail({ id })).status;
+    expect(await statusOf(deleted.id)).toBe('deleted');
+    expect(await statusOf(kept.id)).toBe('read');
+    const found = await messageService.searchMessages(users[1].id, 'pineapple');
+    expect(found.map((m) => m.id)).toEqual([kept.id]);
+    await expect(
+      messageService.editMessage(users[0].id, deleted.id, 'edited'),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -117,7 +117,7 @@ export default function LandingPage() {
               </div>
               <h3 className="text-xl font-bold text-gray-900 mb-3">Secure by Default</h3>
               <p className="text-gray-600 leading-relaxed">
-                Your conversations are private. End-to-end encryption ensures only you and the person you're communicating with can read what's sent.
+                Only the members of a room can read its messages.
               </p>
             </div>
             <div className="bg-white p-8 rounded-2xl shadow-sm hover:shadow-md transition-shadow">

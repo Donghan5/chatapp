@@ -5,6 +5,7 @@ describe('ChatRoomService membership policy', () => {
   const participantRepository = { exists: jest.fn() };
   const chatRoomRepository = {
     findOne: jest.fn(),
+    update: jest.fn(),
     createQueryBuilder: jest.fn(),
   };
   const service = new ChatRoomService(
@@ -71,6 +72,28 @@ describe('ChatRoomService membership policy', () => {
         { isGroup: false },
       );
     });
+  });
+
+  it('never changes the room type through an update', async () => {
+    chatRoomRepository.findOne.mockResolvedValue({
+      id: 10,
+      createdBy: { id: 1 },
+    });
+
+    await service.updateChatRoom(10, 1, {
+      name: 'renamed',
+      isGroupChat: true,
+    } as never);
+    expect(chatRoomRepository.update).toHaveBeenCalledWith(10, {
+      name: 'renamed',
+      description: undefined,
+    });
+
+    chatRoomRepository.update.mockClear();
+    await expect(
+      service.updateChatRoom(10, 1, { isGroupChat: true } as never),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(chatRoomRepository.update).not.toHaveBeenCalled();
   });
 
   it('does not add a participant when the inviter is not a member', async () => {

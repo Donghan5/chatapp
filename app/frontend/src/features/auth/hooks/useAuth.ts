@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { authApi } from "../api/authApi";
 import type { LoginRequest, RegisterRequest } from "../types";
-import { isSessionRejected } from "../lib/session";
+import { endSession, isSessionRejected, startSession } from "../lib/session";
 import { User } from "@chatapp/common-types";
 
 export const useAuth = () => {
@@ -25,7 +25,7 @@ export const useAuth = () => {
         setUser(userData);
       } catch (error) {
         if (isSessionRejected(error)) {
-          localStorage.removeItem("jwtToken");
+          endSession();
         }
         setUser(null);
       } finally {
@@ -44,7 +44,7 @@ export const useAuth = () => {
       const response = await authApi.login(data);
 
       if (response.accessToken) {
-        localStorage.setItem("jwtToken", response.accessToken);
+        startSession(response.accessToken);
       }
       setUser(response.user);
 
@@ -65,7 +65,7 @@ export const useAuth = () => {
       const response = await authApi.register(data);
 
       if (response.accessToken) {
-        localStorage.setItem("jwtToken", response.accessToken);
+        startSession(response.accessToken);
       }
       setUser(response.user);
       navigate("/dashboard");
@@ -79,7 +79,7 @@ export const useAuth = () => {
 
   const logout = async () => {
     try {
-      localStorage.removeItem("jwtToken");
+      endSession();
       setUser(null);
       navigate("/login");
     } catch (err: any) {

@@ -11,6 +11,7 @@ import { ChatRoomModule } from '../../src/chat-rooms/chat-rooms.module';
 import { MessageModule } from '../../src/messages/messages.module';
 import { UsersModule } from '../../src/users/users.module';
 import { createBroadcastConsumerGroupId } from '../../src/chat/chat-events';
+import { createValidationPipe } from '../../src/common/validation';
 import { waitFor } from './support';
 
 export const TEST_JWT_SECRET = 'integration-test-only-secret';
@@ -53,6 +54,7 @@ export async function startChatInstance(
 
   const app = moduleRef.createNestApplication();
   app.setGlobalPrefix('api');
+  app.useGlobalPipes(createValidationPipe());
   const groupId = createBroadcastConsumerGroupId();
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.KAFKA,

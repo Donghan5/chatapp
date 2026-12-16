@@ -13,12 +13,13 @@ export class ChatController {
   constructor(private readonly chatGateway: ChatGateway) {}
 
   @EventPattern(MESSAGE_CREATED_TOPIC)
-  handleMessageCreated(@Payload() payload: unknown) {
+  async handleMessageCreated(@Payload() payload: unknown): Promise<void> {
     if (!isStoredMessage(payload)) {
       this.logger.warn(`Skipping malformed ${MESSAGE_CREATED_TOPIC} event`);
       return;
     }
-    this.chatGateway.broadcastMessage(payload);
+    // Awaited so events of one room keep their order while membership is checked.
+    await this.chatGateway.broadcastMessage(payload);
   }
 }
 

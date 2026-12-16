@@ -132,7 +132,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
 			await client.join(`room-${roomId}`);
 
-			this.server.to(`room-${roomId}`).emit('messagesDelivered', {
+			await this.emitToRoomMembers(roomId, 'messagesDelivered', {
 				roomId,
 				deliveredTo: userId,
 			});
@@ -201,12 +201,52 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 	// outbox relay re-publishes. Clients dedupe by message id.
 	private publishMessageCreated(message: Message): void {
 		void this.messageEventPublisher.publish(message).then((published) => {
-			if (!published) this.broadcastMessage(message);
+			if (!published) return this.broadcastMessage(message);
 		});
 	}
 
-	broadcastMessage(message: Message): void {
-		this.server.to(`room-${message.roomId}`).emit('newMessage', message);
+	// Never rejects: the message is stored, so clients still get it from history or catch-up.
+	async broadcastMessage(message: Message): Promise<void> {
+		try {
+			await this.emitToRoomMembers(message.roomId, 'newMessage', message);
+		} catch (error) {
+			this.logger.error(
+				`Failed to broadcast message ${message.id}`,
+				error instanceof Error ? error.stack : String(error),
+			);
+		}
+	}
+
+	// The only way to emit to a room. Leaving, being removed or deleting an account happens
+	// over HTTP, possibly on another instance, and does not touch the socket's subscription.
+	// So membership is checked here; if the check fails, nothing is sent.
+	private async emitToRoomMembers(
+		roomId: number,
+		event: string,
+		data: unknown,
+		sender?: Socket,
+	): Promise<void> {
+		const roomName = `room-${roomId}`;
+		await this.evictNonMembers(roomId, roomName);
+		(sender ?? this.server).to(roomName).emit(event, data);
+	}
+
+	private async evictNonMembers(
+		roomId: number,
+		roomName: string,
+	): Promise<void> {
+		const sockets = await this.server.in(roomName).fetchSockets();
+		if (sockets.length === 0) return;
+
+		const userIds = sockets.map((socket) => Number(socket.data.user?.sub));
+		const memberIds = new Set(
+			await this.chatRoomService.filterRoomMembers(roomId, [
+				...new Set(userIds),
+			]),
+		);
+		sockets.forEach((socket, index) => {
+			if (!memberIds.has(userIds[index])) socket.leave(roomName);
+		});
 	}
 
 	private toErrorAck(error: unknown): SendMessageAck {
@@ -301,12 +341,17 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 		}
 		await this.assertRoomMember(userId, roomId);
 
-		client.to(`room-${roomId}`).emit('userTyping', {
-			userId,
-			userName: client.data.user.email?.split('@')[0] || 'someone',
+		await this.emitToRoomMembers(
 			roomId,
-			isTyping,
-		});
+			'userTyping',
+			{
+				userId,
+				userName: client.data.user.email?.split('@')[0] || 'someone',
+				roomId,
+				isTyping,
+			},
+			client,
+		);
 	}
 
 	@SubscribeMessage('markAsRead')
@@ -327,10 +372,11 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
 		await this.messagesService.markAsRead(roomId, messageIds);
 
-		client.to(`room-${roomId}`).emit('messagesRead', {
+		await this.emitToRoomMembers(
 			roomId,
-			messageIds,
-			readBy: userId,
-		});
+			'messagesRead',
+			{ roomId, messageIds, readBy: userId },
+			client,
+		);
 	}
 }

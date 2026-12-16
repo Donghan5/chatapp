@@ -107,7 +107,7 @@ const DashboardPage = () => {
                             {!isChatLoading && messages.length === 0 && (
                                 <div className="flex justify-center mt-10">
                                     <span className="bg-[#fff5c4] text-gray-800 text-xs px-3 py-1 rounded shadow-sm">
-                                        Messages are end-to-end encrypted.
+                                        No messages yet.
                                     </span>
                                 </div>
                             )}

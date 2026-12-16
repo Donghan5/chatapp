@@ -173,6 +173,14 @@ export class ChatRoomService {
         return this.roomParticipantRepository.exists({ where: { userId, roomId } });
     }
 
+    async filterRoomMembers(roomId: number, userIds: number[]): Promise<number[]> {
+        const members = await this.roomParticipantRepository.find({
+            where: { roomId, userId: In(userIds) },
+            select: ['userId'],
+        });
+        return members.map((member) => member.userId);
+    }
+
     // A missing room is also reported as Forbidden so non-members cannot probe room ids.
     async assertRoomMember(userId: number, roomId: number): Promise<void> {
         if (!(await this.isRoomMember(userId, roomId))) {
@@ -256,7 +264,12 @@ export class ChatRoomService {
             throw new BadRequestException('Only the creator can update this room');
         }
 
-        await this.chatRoomRepository.update(roomId, updateChatRoomDto);
+        // Named explicitly so a DM can never be turned into a group and opened to others.
+        const { name, description } = updateChatRoomDto;
+        if (name === undefined && description === undefined) {
+            throw new BadRequestException('No room fields to update');
+        }
+        await this.chatRoomRepository.update(roomId, { name, description });
     }
 
     private async addParticipantToRoom(
