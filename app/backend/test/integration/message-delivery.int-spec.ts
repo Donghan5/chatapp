@@ -265,5 +265,15 @@ describe('Message delivery on a real database', () => {
     await expect(
       messageService.editMessage(users[0].id, deleted.id, 'edited'),
     ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      messageService.addReaction(users[1].id, deleted.id, '👍'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const unpublished = await messageService.findUnpublishedMessages(
+      60_000,
+      0,
+      100,
+    );
+    expect(unpublished.map((m) => m.id)).toContain(kept.id);
+    expect(unpublished.map((m) => m.id)).not.toContain(deleted.id);
   });
 });

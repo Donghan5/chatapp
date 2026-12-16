@@ -247,7 +247,7 @@ npm run start -w frontend                # vite, :5173
 | Command | Result |
 |---|---|
 | `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
-| `npm test` | Backend jest 16 suites / 173 tests passed; frontend vitest 7 files / 35 tests passed |
+| `npm test` | Backend jest 17 suites / 179 tests passed; frontend vitest 7 files / 35 tests passed |
 | `npm run typecheck` | Success (exit 0) |
 | `npx eslint "src/**/*.ts"` (before the M0 changes) | 1527 problems, 1379 auto-fixable; not run in CI |
 | `npm run test:integration -w backend` | 3 suites / 24 tests passed (Docker 29.10, empty `DOCKER_CONFIG`) |

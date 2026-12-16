@@ -106,6 +106,7 @@ export class MessageService {
       .createQueryBuilder('message')
       .leftJoinAndSelect('message.sender', 'sender')
       .where('message.publishedAt IS NULL')
+      .andWhere('message.status != :deletedStatus', { deletedStatus: MessageStatus.DELETED })
       .andWhere(
         "message.createdAt BETWEEN now() - (:lookbackMs * interval '1 millisecond') AND now() - (:graceMs * interval '1 millisecond')",
         { lookbackMs, graceMs },
@@ -292,7 +293,7 @@ export class MessageService {
     emoji: string
   ): Promise<Reaction | null> {
     const message = await this.messageRepository.findOne({
-      where: { id: messageId },
+      where: { id: messageId, status: Not(MessageStatus.DELETED) },
       select: ['id', 'roomId'],
     });
     if (!message) {
