@@ -90,6 +90,7 @@ const DashboardPage = () => {
             <main className="flex-1 flex flex-col relative bg-whatsapp-chat-bg">
                 {selectedRoom ? (
                     <>
+                        {/* Keys reset per-room state; siblings need different ones. */}
                         <Header
                             room={selectedRoom}
                             onToggleSearch={() => setIsSearchOpen((open) => !open)}
@@ -97,14 +98,14 @@ const DashboardPage = () => {
                         />
                         {isSearchOpen && (
                             <MessageSearchPanel
-                                key={selectedRoom.id}
+                                key={`search-${selectedRoom.id}`}
                                 roomId={selectedRoom.id}
                                 onClose={() => setIsSearchOpen(false)}
                             />
                         )}
                         {isSettingsOpen && (
                             <GroupSettingsModal
-                                key={selectedRoom.id}
+                                key={`settings-${selectedRoom.id}`}
                                 room={selectedRoom}
                                 currentUser={user}
                                 onClose={() => setIsSettingsOpen(false)}
@@ -210,7 +211,7 @@ const DashboardPage = () => {
                             </ul>
                         )}
                         <MessageInput
-                            key={selectedRoom.id}
+                            key={`input-${selectedRoom.id}`}
                             onSendMessage={sendMessage}
                             onTyping={sendTyping}
                             placeholder="Type a message"
