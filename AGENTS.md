@@ -107,7 +107,7 @@ Infrastructure files
 
 ### 3.2 Chat rooms and membership [code]
 
-- One membership policy: `ChatRoomService.isRoomMember` / `assertRoomMember`. It is applied to `GET /api/chat-rooms/:id`, `POST /api/chat-rooms/:id/invite` (inviter), `GET /api/messages`, message create/upload/reactions, and the socket events `joinRoom`, `sendMessage`, `typing`, `markAsRead` (the gateway wraps it as a `WsException`).
+- One membership policy: `ChatRoomService.isRoomMember` / `assertRoomMember`. It is applied to `GET /api/chat-rooms/:id`, `POST /api/chat-rooms/:id/invite` (inviter), `GET /api/messages`, message create/upload/edit/delete/reactions, and the socket events `joinRoom`, `sendMessage`, `typing`, `markAsRead` (the gateway wraps it as a `WsException`).
 - Every emit to a room goes through `ChatGateway.emitToRoomMembers`, which first removes sockets whose user is no longer a member. HTTP leave/kick does not touch sockets itself. If the membership query fails, nothing is sent.
 - Only the creator can delete or update a room. `PATCH /api/chat-rooms/:id` accepts only `name` and `description`. Only admins can kick members or change roles (`ForbiddenException`).
 - `POST /api/chat-rooms/dm` exists (`findOrCreateDMRoom`).
@@ -244,7 +244,7 @@ npm run start -w frontend                # vite, :5173
 | Command | Result |
 |---|---|
 | `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
-| `npm test` | Backend jest 17 suites / 191 tests passed; frontend vitest 8 files / 44 tests passed |
+| `npm test` | Backend jest 17 suites / 200 tests passed; frontend vitest 8 files / 44 tests passed |
 | `npm run typecheck` | Success (exit 0) |
 | `make demo` | Images built; sign-up, DM, live delivery, and history passed through nginx |
 | `npx eslint "src/**/*.ts"` (before the M0 changes) | 1527 problems, 1379 auto-fixable; not run in CI |

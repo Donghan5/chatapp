@@ -219,6 +219,18 @@ describe('MessageController access control', () => {
       expect(publisher.publishChange).not.toHaveBeenCalled();
     });
 
+    it.each([[undefined], [' '], [1], ['x'.repeat(33)]])(
+      'rejects emoji %p with 400',
+      async (emoji) => {
+        await request(server)
+          .post(`/api/messages/${MESSAGE_ID}/reactions`)
+          .set(auth(MEMBER_ID))
+          .send({ emoji })
+          .expect(400);
+        expect(reactionRepository.save).not.toHaveBeenCalled();
+      },
+    );
+
     it('saves reactions from members', async () => {
       await request(server)
         .post(`/api/messages/${MESSAGE_ID}/reactions`)
@@ -264,6 +276,34 @@ describe('MessageController access control', () => {
       expect(response.text).toBe('');
       expect(publisher.publishChange).toHaveBeenCalledWith(MESSAGE_ID, ROOM_ID);
     });
+
+    it.each(['patch', 'delete'] as const)(
+      'rejects %s by the sender after they left the room',
+      async (method) => {
+        messageRepository.findOne.mockResolvedValue({
+          ...own(),
+          sender: { id: OUTSIDER_ID },
+        });
+        await request(server)
+          [method](`/api/messages/${MESSAGE_ID}`)
+          .set(auth(OUTSIDER_ID))
+          .send({ content: 'after' })
+          .expect(403);
+        expect(messageRepository.save).not.toHaveBeenCalled();
+        expect(publisher.publishChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([[123], [' '], [undefined]])(
+      'rejects content %p with 400',
+      async (content) => {
+        await request(server)
+          .patch(`/api/messages/${MESSAGE_ID}`)
+          .set(auth(MEMBER_ID))
+          .send({ content })
+          .expect(400);
+      },
+    );
 
     it('announces nothing when the change is rejected', async () => {
       messageRepository.findOne.mockResolvedValue(null);

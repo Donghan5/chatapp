@@ -9,6 +9,9 @@ import { extname } from 'path';
 import { unlink } from 'fs/promises';
 import { JwtAuthGuard } from '../auth/jwt-auth-guard';
 
+// Joined emoji (families, flags, skin tones) take many UTF-16 units.
+const MAX_EMOJI_LENGTH = 32;
+
 @Controller('messages')
 @UseGuards(JwtAuthGuard)
 export class MessageController {
@@ -60,9 +63,9 @@ export class MessageController {
     async editMessage(
         @Request() req,
         @Param('id', ParseIntPipe) id: number,
-        @Body('content') content: string,
+        @Body('content') content: unknown,
     ) {
-        if (!content || content.trim().length === 0) {
+        if (typeof content !== 'string' || content.trim().length === 0) {
             throw new BadRequestException('Content cannot be empty');
         }
         const message = await this.messageService.editMessage(req.user.id, id, content.trim());
@@ -83,8 +86,11 @@ export class MessageController {
 	async addReaction(
 		@Request() req,
 		@Param('id', ParseIntPipe) messageId: number,
-		@Body('emoji') emoji: string
+		@Body('emoji') emoji: unknown
 	) {
+		if (typeof emoji !== 'string' || emoji.trim().length === 0 || emoji.length > MAX_EMOJI_LENGTH) {
+			throw new BadRequestException('emoji must be a short non-empty string');
+		}
 		const { roomId, reaction } = await this.messageService.addReaction(req.user.id, messageId, emoji);
 		this.announceChange(messageId, roomId);
 		return reaction;

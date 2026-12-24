@@ -220,6 +220,8 @@ export class MessageService {
       throw new UnauthorizedException('You can only delete your own message');
     }
 
+    await this.chatRoomService.assertRoomMember(userId, message.roomId);
+
     message.status = MessageStatus.DELETED;
     return this.messageRepository.save(message);
   }
@@ -296,6 +298,9 @@ export class MessageService {
       if (!message) {
           throw new NotFoundException('Message not found or you are not the sender');
       }
+
+      // Changes are broadcast live, so someone who left must not reach the room this way.
+      await this.chatRoomService.assertRoomMember(userId, message.roomId);
 
       message.content = newContent;
       // searchVector will be updated by the trigger
