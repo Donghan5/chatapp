@@ -242,16 +242,32 @@ describe('Message delivery on a real database', () => {
     });
   });
 
+  it('searches without the search_vector trigger, by word form and by substring', async () => {
+    const [english, korean, percent] = await dataSource
+      .getRepository(Message)
+      .save(
+        ['deploying tonight', '내일 회의실에서 만나요', 'sale 50% off'].map(
+          (content) => ({ content, senderId: users[0].id, roomId: room.id }),
+        ),
+      );
+    const search = async (userId: number, query: string) =>
+      (await messageService.searchMessages(userId, query, room.id)).map(
+        (m) => m.id,
+      );
+
+    expect(await search(users[1].id, 'deployed')).toEqual([english.id]);
+    expect(await search(users[1].id, '회의')).toEqual([korean.id]);
+    // LIKE wildcards in the query are literal text.
+    expect(await search(users[1].id, '0%')).toEqual([percent.id]);
+    expect(await search(users[1].id, '__')).toEqual([]);
+    expect(await search(users[2].id, '회의')).toEqual([]);
+  });
+
   it('keeps a deleted message deleted and out of search', async () => {
     const [deleted, kept] = await dataSource.getRepository(Message).save([
       { content: 'pineapple one', senderId: users[0].id, roomId: room.id },
       { content: 'pineapple two', senderId: users[0].id, roomId: room.id },
     ]);
-    // The trigger that fills search_vector lives in a migration, not in the entity schema.
-    await dataSource.query(
-      `UPDATE messages SET search_vector = to_tsvector('english', content) WHERE id = ANY($1)`,
-      [[deleted.id, kept.id]],
-    );
     await messageService.deleteMessage(users[0].id, deleted.id);
 
     await messageService.markAsRead(room.id, [deleted.id, kept.id]);

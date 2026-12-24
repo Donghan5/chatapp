@@ -1,9 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../features/auth/hooks/useAuth";
 import { useChat } from "../features/chat/hooks/useChat";
 import { SideBar } from "../components/organisms/SideBar";
 import { Header } from "../components/organisms/Header";
+import { GroupSettingsModal } from "../components/organisms/GroupSettingsModal";
+import { MessageSearchPanel } from "../components/organisms/MessageSearchPanel";
 import { ChatBubble } from "../components/molecules/ChatBubble";
 import { MessageInput } from "../components/molecules/MessageInput";
 import { useNotifications } from "../features/chat/hooks/useNotifications";
@@ -26,7 +28,16 @@ const DashboardPage = () => {
         isLoading: isChatLoading,
         sendTyping,
         typingUsers,
+        editMessage,
+        deleteMessage,
+        toggleReaction,
+        actionError,
+        refreshRooms,
+        closeRoom,
     } = useChat();
+
+    const [isSearchOpen, setIsSearchOpen] = useState(false);
+    const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
     useNotifications(activeRoomId);
 
@@ -49,13 +60,28 @@ const DashboardPage = () => {
 
     const selectedRoom = rooms.find((room) => room.id === activeRoomId) || null;
 
+    const handleSelectRoom = (roomId: string) => {
+        setIsSearchOpen(false);
+        setIsSettingsOpen(false);
+        selectRoom(roomId);
+    };
+
+    const handleDeleteMessage = (messageId: string) => {
+        if (confirm("Delete this message for everyone?")) void deleteMessage(messageId);
+    };
+
+    const handleLeftRoom = () => {
+        setIsSettingsOpen(false);
+        closeRoom();
+    };
+
     return (
         <div className="flex h-screen bg-white overflow-hidden">
             <SideBar
                 user={user}
                 rooms={rooms}
                 activeRoomId={activeRoomId}
-                onSelectRoom={selectRoom}
+                onSelectRoom={handleSelectRoom}
                 onLogout={logout}
                 onCreateRoom={createRoom}
                 loading={isChatLoading}
@@ -64,7 +90,28 @@ const DashboardPage = () => {
             <main className="flex-1 flex flex-col relative bg-whatsapp-chat-bg">
                 {selectedRoom ? (
                     <>
-                        <Header room={selectedRoom} />
+                        <Header
+                            room={selectedRoom}
+                            onToggleSearch={() => setIsSearchOpen((open) => !open)}
+                            onOpenSettings={selectedRoom.isGroupChat ? () => setIsSettingsOpen(true) : undefined}
+                        />
+                        {isSearchOpen && (
+                            <MessageSearchPanel
+                                key={selectedRoom.id}
+                                roomId={selectedRoom.id}
+                                onClose={() => setIsSearchOpen(false)}
+                            />
+                        )}
+                        {isSettingsOpen && (
+                            <GroupSettingsModal
+                                key={selectedRoom.id}
+                                room={selectedRoom}
+                                currentUser={user}
+                                onClose={() => setIsSettingsOpen(false)}
+                                onRoomChanged={refreshRooms}
+                                onLeft={handleLeftRoom}
+                            />
+                        )}
 
                         <div
                             className="flex-1 overflow-y-auto p-4 sm:p-10 bg-[#e4dcdc]"
@@ -98,7 +145,12 @@ const DashboardPage = () => {
                                             isMe={isMe}
                                             senderName={!isMe ? selectedRoom.name : undefined}
                                             avatarUrl={!isMe ? selectedRoom.avatarUrl : undefined}
-                                            status={isMe ? msg.status : undefined}
+                                            status={isMe || msg.status === "deleted" ? msg.status : undefined}
+                                            currentUserId={Number(user.id)}
+                                            reactions={msg.reactions}
+                                            onToggleReaction={(emoji) => void toggleReaction(msg.id, emoji, Number(user.id))}
+                                            onEdit={isMe && !msg.fileUrl ? (content) => editMessage(msg.id, content) : undefined}
+                                            onDelete={isMe ? () => handleDeleteMessage(msg.id) : undefined}
                                         />
                                     );
                                 })
@@ -123,6 +175,11 @@ const DashboardPage = () => {
                                 {Array.from(typingUsers.values()).join(", ")} typing...
                             </span>
                         </div>
+                        )}
+                        {actionError && (
+                            <p role="alert" className="border-t border-red-100 bg-red-50 px-4 py-2 text-sm text-red-600">
+                                {actionError}
+                            </p>
                         )}
                         {failedSends.length > 0 && (
                             <ul role="alert" className="border-t border-red-100 bg-red-50 text-sm">
@@ -153,6 +210,7 @@ const DashboardPage = () => {
                             </ul>
                         )}
                         <MessageInput
+                            key={selectedRoom.id}
                             onSendMessage={sendMessage}
                             onTyping={sendTyping}
                             placeholder="Type a message"

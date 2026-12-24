@@ -183,9 +183,44 @@ describe('MessageService', () => {
           id: MoreThan(5),
           status: Not(MessageStatus.DELETED),
         },
-        relations: ['sender'],
+        relations: ['sender', 'reactions'],
         order: { id: 'ASC' },
         take: 3,
+      });
+    });
+  });
+
+  describe('getMessageChange', () => {
+    const stored = {
+      id: 100,
+      roomId: ROOM_ID,
+      content: 'secret',
+      status: MessageStatus.SENT,
+      reactions: [{ id: 1, emoji: '👍', userId: 2, messageId: 100 }],
+    };
+
+    it('returns the current content and reactions', async () => {
+      messageRepository.findOne.mockResolvedValue(stored);
+      await expect(service.getMessageChange(100)).resolves.toEqual({
+        id: 100,
+        roomId: ROOM_ID,
+        content: 'secret',
+        deleted: false,
+        reactions: [{ id: 1, emoji: '👍', userId: 2 }],
+      });
+    });
+
+    it('withholds the content of a deleted message', async () => {
+      messageRepository.findOne.mockResolvedValue({
+        ...stored,
+        status: MessageStatus.DELETED,
+      });
+      await expect(service.getMessageChange(100)).resolves.toEqual({
+        id: 100,
+        roomId: ROOM_ID,
+        content: '',
+        deleted: true,
+        reactions: [],
       });
     });
   });

@@ -70,8 +70,8 @@ Backend modules (`app/backend/src/`)
 | `users/` | Profile, search, avatar, settings, account deletion |
 | `friends/` | Friend requests, accept/reject, list, remove |
 | `chat-rooms/` | Room create/read/update/delete, join/leave, invite, kick, role change. Entities `ChatRoom`, `RoomParticipant` |
-| `messages/` | Persistence with idempotency (`persistMessage`), history (cursor pagination) and reconnect catch-up (`after`), outbox queries, search (full-text migration), edit/delete, reactions, file upload |
-| `chat/` | Socket.IO gateway (`chat.gateway.ts`), Kafka publisher and outbox relay (`message-event.publisher.ts`), Kafka consumer (`chat.controller.ts`), topic and consumer group (`chat-events.ts`), Redis sessions (`chat.service.ts`) |
+| `messages/` | Persistence with idempotency (`persistMessage`), history (cursor pagination) and reconnect catch-up (`after`), outbox queries, Kafka publisher and outbox relay (`message-event.publisher.ts`), search, edit/delete, reactions, file upload |
+| `chat/` | Socket.IO gateway (`chat.gateway.ts`), Kafka consumer (`chat.controller.ts`), topic and consumer group (`chat-events.ts`), Redis sessions (`chat.service.ts`) |
 | `migrations/` | `1769880836523-AddMessageSerachVector.ts`, `1796256000000-AddMessageDeliveryColumns.ts` (`client_message_id`, `published_at`) |
 
 Infrastructure files
@@ -134,6 +134,13 @@ Consequences:
 - `messagesDelivered` is emitted on every `joinRoom` and the client marks every `sent` message in the room as delivered. `deliveredAt` is not persisted (`markAsDelivered` is never called).
 - `POST /api/messages` (HTTP create) and `POST /api/messages/upload` do not publish in the request path. Their rows keep `published_at` NULL, so the outbox relay publishes them about 5–15 s later and every instance broadcasts `newMessage` then. The frontend does not use HTTP create for chat.
 
+**Edits, deletions, and reactions** go over HTTP (`PATCH` / `DELETE /api/messages/:id`, `POST /api/messages/:id/reactions`). After saving, the controller publishes `{ type: 'message.changed', messageId, roomId }` on the same topic and key, not awaited. Each instance then reads the current row (`getMessageChange`) and emits `messageUpdated` (`{ id, roomId, content, deleted, reactions }`; content is empty when deleted).
+
+- Changes have no outbox. If the publish fails, or a client is disconnected at the time, that client keeps the old state until it opens the room again; reconnect catch-up only fetches newer messages.
+- The author's own screen is updated from the HTTP response, so it does not depend on Kafka.
+- Search computes `to_tsvector` from `content` and also matches substrings (needed for Korean). It does not use the `search_vector` column, whose trigger exists only where the migrations ran. No index backs it yet.
+- Uploads work over the API but the UI does not offer them: nothing serves `/uploads` (§5.2).
+
 ### 3.4 History loading and reconnect sync [code]
 
 - Room selection and reconnects both go through `syncRoom` (`features/chat/lib/roomSync.ts`): first `joinRoom` with ack, then fetch. Messages stored after the join ack normally arrive live, so the fetch covers what came before. Live delivery is best-effort (§3.3); anything it misses is picked up only by the next sync (reconnect or re-selecting the room).
@@ -142,13 +149,13 @@ Consequences:
   - If `joinRoom` fails, history is still loaded and the subscription is retried on the next reconnect.
 - Results are applied only while the same room view is current (`RoomView.seq`), so late responses never land in another room.
 - Redis is not used for history. `ChatService.saveMessage` / `getMessages` / `getSocketId` exist but nothing calls them.
-- `useChat` returns `hasMore: !nextCursor`, which is inverted [code; only `ChatPage.tsx` reads it].
+- `useChat` returns `hasMore: !nextCursor`, which is inverted, and `loadMoreMessages`; no component uses either.
 
 ### 3.5 Roles of Kafka, Redis, and PostgreSQL [code]
 
 | Component | Actual use | Caveats |
 |---|---|---|
-| Kafka | Topic `chat.message.create` carries stored messages for fan-out to every instance | Each process joins its own consumer group, `chat-broadcast-<hostname>-<random>` (`chat-events.ts`), so every instance receives every event; a new group starts at the latest offset. Restarts leave old groups behind in the broker. `start-dev-env.sh` creates the topic; the k8s manifest relies on broker auto-creation [unverified] |
+| Kafka | Topic `chat.message.create` carries stored messages and change notices for fan-out to every instance | Each process joins its own consumer group, `chat-broadcast-<hostname>-<random>` (`chat-events.ts`), so every instance receives every event; a new group starts at the latest offset. Restarts leave old groups behind in the broker. `start-dev-env.sh` creates the topic; the k8s manifest relies on broker auto-creation [unverified] |
 | Redis | On connect, `SET user:session:<userId> <socketId> EX 86400` (best-effort); on disconnect, `DEL` | Nothing reads it. Online presence lives in the gateway's in-memory `connectedUsers` Map. In k8s, 3 replicas with no replication config mean each instance holds different data |
 | PostgreSQL | Stores all entities; `messages.published_at` doubles as the outbox marker | `synchronize: true` in `app.module.ts` makes the app change the schema on startup. Migration `1796256000000-AddMessageDeliveryColumns.ts` adds `client_message_id`, `published_at`, and their indexes for databases managed by migrations; the user applies it (§1.1) |
 
@@ -157,9 +164,7 @@ Socket.IO events (namespace `/chat`)
 | Direction | Events |
 |---|---|
 | Client → server | `joinRoom` (roomId, ack `{ ok, roomId \| error }`), `leaveRoom`, `sendMessage` ({roomId, content, clientMessageId}, ack), `getOnlineUsers` (ack), `typing` ({roomId, isTyping}), `markAsRead` ({roomId, messageIds}) |
-| Server → client | `newMessage`, `userStatus`, `messagesDelivered`, `userTyping`, `messagesRead` |
-
-The frontend also subscribes to `messagesDeleted`, but no server code emits it.
+| Server → client | `newMessage`, `messageUpdated`, `userStatus`, `messagesDelivered`, `userTyping`, `messagesRead` |
 
 Messages reach sockets on other replicas through Kafka. Presence (`connectedUsers`, `userStatus`, `getOnlineUsers`) and `typing` / `messagesRead` relays are still per-process, so with 2 or more replicas they only cover users on the same pod.
 
@@ -234,16 +239,16 @@ npm run start -w frontend                # vite, :5173
 - CI (`.github/workflows/main.yml`): `actions/*@v4`, `npm ci`, then a `build-and-test` job on Node 20 (build, `npm test`, `npm run typecheck`) and an `integration` job (`npm run test:integration -w backend`). Testcontainers requires Node >= 22.22 (its `engines` field), so the integration job needs Node 22; the committed workflow (`f4374f3`) still sets 20 there.
 - `npm run test:e2e -w backend` boots the whole `AppModule` without `ignoreEnvFile`, so it pulls in a real Postgres, Kafka, Redis, and a `.env` load. Do not run it; use the integration suite instead.
 
-### 5.2 Latest results (2026-12-16, branch `fix/m0-critical-defects`) [ran]
+### 5.2 Latest results (2026-12-25, branch `feat/dashboard-message-features`) [ran]
 
 | Command | Result |
 |---|---|
 | `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
-| `npm test` | Backend jest 17 suites / 179 tests passed; frontend vitest 7 files / 35 tests passed |
+| `npm test` | Backend jest 17 suites / 191 tests passed; frontend vitest 8 files / 44 tests passed |
 | `npm run typecheck` | Success (exit 0) |
 | `make demo` | Images built; sign-up, DM, live delivery, and history passed through nginx |
 | `npx eslint "src/**/*.ts"` (before the M0 changes) | 1527 problems, 1379 auto-fixable; not run in CI |
-| `npm run test:integration -w backend` | 3 suites / 24 tests passed (Docker 29.10, empty `DOCKER_CONFIG`) |
+| `npm run test:integration -w backend` | 3 suites / 26 tests passed (Docker 29.10, empty `DOCKER_CONFIG`) |
 
 Not verified [unverified]
 

@@ -18,9 +18,11 @@ export interface ChatRoom {
 	name: string;
 	avatarUrl?: string;
 	lastMessage?: string;
+	// Set together with lastMessage by live events, to follow its edits and deletion.
+	lastMessageId?: string;
 	unreadCount: number;
 	updatedAt: string;
-	isGroup: boolean;
+	isGroupChat: boolean;
 	participants?: RoomParticipant[];
 	createdBy?: User;
 }
@@ -37,6 +39,15 @@ export interface Message {
 	fileType?: string;
 	reactions?: Reaction[];
 	clientMessageId?: string;
+}
+
+// Payload of the messageUpdated event: the state after an edit, deletion or reaction.
+export interface MessageChange {
+	id: number;
+	roomId: number;
+	content: string;
+	deleted: boolean;
+	reactions: Reaction[];
 }
 
 export interface SendMessageRequest {

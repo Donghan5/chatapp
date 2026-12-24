@@ -16,7 +16,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { MessageService } from '../messages/messages.service';
 import { Message } from '../messages/entities/message.entity';
-import { MessageEventPublisher } from './message-event.publisher';
+import { MessageEventPublisher } from '../messages/message-event.publisher';
 import { ChatRoomService } from '../chat-rooms/chat-room.service';
 
 const UUID_PATTERN =
@@ -212,6 +212,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 		} catch (error) {
 			this.logger.error(
 				`Failed to broadcast message ${message.id}`,
+				error instanceof Error ? error.stack : String(error),
+			);
+		}
+	}
+
+	// An edit, deletion or reaction. The state is read here, not taken from the event, so
+	// the last broadcast always carries the latest state. Never rejects, like broadcastMessage.
+	async broadcastMessageChange(messageId: number): Promise<void> {
+		try {
+			const change = await this.messagesService.getMessageChange(messageId);
+			if (!change) return;
+			await this.emitToRoomMembers(change.roomId, 'messageUpdated', change);
+		} catch (error) {
+			this.logger.error(
+				`Failed to broadcast the change of message ${messageId}`,
 				error instanceof Error ? error.stack : String(error),
 			);
 		}

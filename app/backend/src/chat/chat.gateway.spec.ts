@@ -8,7 +8,7 @@ import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
 import { MessageService } from '../messages/messages.service';
 import { ChatRoomService } from '../chat-rooms/chat-room.service';
-import { MessageEventPublisher } from './message-event.publisher';
+import { MessageEventPublisher } from '../messages/message-event.publisher';
 
 const MEMBER_ID = 1;
 const OUTSIDER_ID = 2;
@@ -17,7 +17,7 @@ const ROOM_ID = 10;
 describe('ChatGateway room membership', () => {
   let gateway: ChatGateway;
 
-  const messageService = { markAsRead: jest.fn(), persistMessage: jest.fn() };
+  const messageService = { markAsRead: jest.fn(), persistMessage: jest.fn(), getMessageChange: jest.fn() };
   const publisher = { publish: jest.fn().mockResolvedValue(true) };
   const chatService = { addUser: jest.fn(), removeUser: jest.fn() };
   const jwtService = { verify: jest.fn() };
@@ -445,6 +445,43 @@ describe('ChatGateway room membership', () => {
 
       await expect(gateway.broadcastMessage(message)).resolves.toBeUndefined();
 
+      expect(roomEmitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('broadcastMessageChange', () => {
+    const change = {
+      id: 100,
+      roomId: ROOM_ID,
+      content: 'edited',
+      deleted: false,
+      reactions: [],
+    };
+
+    it('sends the stored state to members only', async () => {
+      messageService.getMessageChange.mockResolvedValue(change);
+      const removed = subscribed(OUTSIDER_ID);
+      fetchSockets.mockResolvedValue([removed]);
+
+      await gateway.broadcastMessageChange(100);
+
+      expect(removed.leave).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+      expect(gateway.server.to).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+      expect(roomEmitter.emit).toHaveBeenCalledWith('messageUpdated', change);
+    });
+
+    it('sends nothing when the message no longer exists', async () => {
+      messageService.getMessageChange.mockResolvedValue(null);
+      await gateway.broadcastMessageChange(100);
+      expect(roomEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('does not reject when the state cannot be read', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      messageService.getMessageChange.mockRejectedValue(new Error('db down'));
+      await expect(
+        gateway.broadcastMessageChange(100),
+      ).resolves.toBeUndefined();
       expect(roomEmitter.emit).not.toHaveBeenCalled();
     });
   });

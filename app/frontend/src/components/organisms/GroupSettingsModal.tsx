@@ -4,100 +4,114 @@ import { ChatRoom } from "../../features/chat/types";
 import { chatApi } from "../../features/chat/api/chatApi";
 
 interface GroupSettingsModalProps {
-  isOpen: boolean;
   onClose: () => void;
   room: ChatRoom;
   currentUser: User;
-  onUpdateRoom: () => void;
+  onRoomChanged: () => void;
+  onLeft: () => void;
 }
 
 export const GroupSettingsModal = ({
-  isOpen,
   onClose,
   room,
   currentUser,
-  onUpdateRoom
+  onRoomChanged,
+  onLeft,
 }: GroupSettingsModalProps) => {
   const [members, setMembers] = useState<(User & { role?: string })[]>([]);
   const [newName, setNewName] = useState(room.name);
   const [memberRoles, setMemberRoles] = useState<{ [userId: number]: 'admin' | 'user' }>({});
   const [isAdmin, setIsAdmin] = useState(false);
+  // The server lets only the creator rename a group; other settings need the admin role.
+  const [isCreator, setIsCreator] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [inviteUsername, setInviteUsername] = useState("");
   const [searchResults, setSearchResults] = useState<User[]>([]);
 
-  useEffect(() => {
-    if (isOpen) {
-      chatApi.getRoom(room.id.toString()).then((fetchedRoom) => {
-        const users = fetchedRoom.participants?.map(p => ({
-          ...p.user,
-          role: p.role
-        })) || [];
-        setMembers(users);
+  const loadMembers = async () => {
+    const fetchedRoom = await chatApi.getRoom(String(room.id));
+    const participants = fetchedRoom.participants ?? [];
+    const currentUserId = Number(currentUser.id);
+    setMembers(participants.map(p => ({ ...p.user, role: p.role })));
+    setMemberRoles(Object.fromEntries(participants.map(p => [p.userId, p.role])));
+    setIsAdmin(participants.some(p => Number(p.userId) === currentUserId && p.role === 'admin'));
+    setIsCreator(Number(fetchedRoom.createdBy?.id) === currentUserId);
+  };
 
-        const rolesMap: { [userId: number]: 'admin' | 'user' } = {};
-        fetchedRoom.participants?.forEach(p => {
-          rolesMap[p.userId] = p.role;
-        });
-        setMemberRoles(rolesMap);
-
-        const currentParticipant = fetchedRoom.participants?.find(
-          p => Number(p.userId) === Number(currentUser.id)
-        );
-        setIsAdmin(currentParticipant?.role === 'admin');
-      });
+  // Resolves false (and shows the message) when the request failed.
+  const run = async (action: () => Promise<unknown>, failure: string): Promise<boolean> => {
+    setError(null);
+    try {
+      await action();
+      return true;
+    } catch (cause) {
+      console.error(failure, cause);
+      setError(failure);
+      return false;
     }
-  }, [isOpen, room.id, currentUser.id]);
+  };
+
+  useEffect(() => {
+    void run(loadMembers, "Could not load the group.");
+  }, [room.id, currentUser.id]);
 
   const handleSaveName = async () => {
-    if (newName.trim() && newName !== room.name) {
-      await chatApi.updateRoomName(room.id, newName.trim());
-      onUpdateRoom();
-    }
+    const name = newName.trim();
+    if (!name || name === room.name) return;
+    if (await run(() => chatApi.updateRoomName(room.id, name), "Could not rename the group.")) onRoomChanged();
   };
 
   const handleRemoveMember = async (userId: number) => {
     if (!confirm("Remove this member?")) return;
-    await chatApi.removeParticipant(room.id, userId);
-    setMembers(prev => prev.filter(m => Number(m.id) !== userId));
+    await run(async () => {
+      await chatApi.removeParticipant(room.id, userId);
+      await loadMembers();
+    }, "Could not remove the member.");
   };
 
-  const handleUpdateRole = async (userId: number, role: 'admin' | 'user') => {
-    await chatApi.updateParticipantRole(room.id, userId, role);
-    setMemberRoles(prev => ({ ...prev, [userId]: role }));
-  };
+  const handleUpdateRole = (userId: number, role: 'admin' | 'user') =>
+    run(async () => {
+      await chatApi.updateParticipantRole(room.id, userId, role);
+      await loadMembers();
+    }, "Could not change the role.");
 
   const handleLeaveGroup = async () => {
     if (!confirm("Leave this group?")) return;
-    await chatApi.leaveChatRoom(room.id, Number(currentUser.id));
-    onClose();
-    onUpdateRoom();
+    const left = await run(
+      () => chatApi.leaveChatRoom(room.id, Number(currentUser.id)),
+      "Could not leave the group.",
+    );
+    if (left) onLeft();
   };
 
   const handleSearchUsers = async () => {
     if (inviteUsername.trim().length < 2) return;
-    const results = await chatApi.searchUsers(inviteUsername);
-    const memberIds = members.map(m => Number(m.id));
-    setSearchResults(results.filter(u => !memberIds.includes(Number(u.id))));
+    await run(async () => {
+      const results = await chatApi.searchUsers(inviteUsername.trim());
+      const memberIds = members.map(m => Number(m.id));
+      setSearchResults(results.filter(u => !memberIds.includes(Number(u.id))));
+    }, "Could not search users.");
   };
 
   const handleInviteUser = async (userId: number) => {
-    await chatApi.inviteUser(room.id, userId);
-    setSearchResults([]);
-    setInviteUsername("");
-    const fetchedRoom = await chatApi.getRoom(room.id.toString());
-    setMembers(fetchedRoom.participants?.map(p => ({ ...p.user, role: p.role })) || []);
+    await run(async () => {
+      await chatApi.inviteUser(room.id, userId);
+      setSearchResults([]);
+      setInviteUsername("");
+      await loadMembers();
+    }, "Could not add the member.");
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
       <div className="bg-white rounded-lg p-6 w-96 max-h-[80vh] overflow-y-auto">
         {/* Header */}
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-bold">Group Settings</h2>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+          <button onClick={onClose} aria-label="Close" className="text-gray-500 hover:text-gray-700 text-2xl">×</button>
         </div>
+
+        {error && <p role="alert" className="mb-4 text-sm text-red-600">{error}</p>}
 
         {/* Rename */}
         <div className="mb-6">
@@ -107,10 +121,10 @@ export const GroupSettingsModal = ({
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              disabled={!isAdmin}
+              disabled={!isCreator}
               className="flex-1 px-3 py-2 border rounded-md disabled:bg-gray-100"
             />
-            {isAdmin && (
+            {isCreator && (
               <button onClick={handleSaveName} className="px-4 py-2 bg-blue-500 text-white rounded-md">
                 Save
               </button>

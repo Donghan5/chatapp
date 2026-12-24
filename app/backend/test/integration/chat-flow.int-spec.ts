@@ -6,7 +6,7 @@ import { Message } from '../../src/messages/entities/message.entity';
 import { ChatRoom } from '../../src/chat-rooms/entities/chat-room.entity';
 import { RoomParticipant } from '../../src/chat-rooms/entities/room-participant.entity';
 import { User } from '../../src/users/entities/user.entity';
-import { MessageEventPublisher } from '../../src/chat/message-event.publisher';
+import { MessageEventPublisher } from '../../src/messages/message-event.publisher';
 import {
   ChatTestInstance,
   startChatInstance,
@@ -289,6 +289,58 @@ describe('Chat flow across two instances (Postgres + Kafka + Redis)', () => {
     // Anything emitted to this socket earlier arrives before this ack.
     await removed.timeout(5000).emitWithAck('joinRoom', room.id);
     expect(removedInbox.some((m) => m.id === after.message.id)).toBe(false);
+  });
+
+  it('delivers edits, reactions and deletions live to the other instance', async () => {
+    const sender = await connect(instanceA, users[0]);
+    const recipient = await connect(instanceB, users[1]);
+    await sender.timeout(5000).emitWithAck('joinRoom', room.id);
+    await recipient.timeout(5000).emitWithAck('joinRoom', room.id);
+    const changes: Record<string, any>[] = [];
+    recipient.on('messageUpdated', (change) => changes.push(change));
+    const { message } = await sender.timeout(5000).emitWithAck('sendMessage', {
+      roomId: room.id,
+      content: 'draft',
+      clientMessageId: nextKey(),
+    });
+    const as = (user: User) => ({ Authorization: `Bearer ${tokenFor(user)}` });
+    const server = instanceA.app.getHttpServer();
+    const changeWhere = (match: (change: Record<string, any>) => boolean) =>
+      waitFor(() => changes.find((c) => c.id === message.id && match(c)), {
+        label: 'messageUpdated',
+      });
+
+    await request(server)
+      .patch(`/api/messages/${message.id}`)
+      .set(as(users[0]))
+      .send({ content: 'final' })
+      .expect(200);
+    await changeWhere((c) => c.content === 'final' && !c.deleted);
+
+    await request(server)
+      .post(`/api/messages/${message.id}/reactions`)
+      .set(as(users[1]))
+      .send({ emoji: '👍' })
+      .expect(201);
+    const reacted = await changeWhere((c) => c.reactions.length === 1);
+    expect(reacted.reactions[0]).toMatchObject({
+      emoji: '👍',
+      userId: users[1].id,
+    });
+    const history = await request(server)
+      .get(`/api/messages?roomId=${room.id}`)
+      .set(as(users[0]))
+      .expect(200);
+    expect(
+      history.body.data.find((m: Message) => m.id === message.id).reactions,
+    ).toHaveLength(1);
+
+    await request(server)
+      .delete(`/api/messages/${message.id}`)
+      .set(as(users[0]))
+      .expect(200);
+    const deleted = await changeWhere((c) => c.deleted);
+    expect(deleted.content).toBe('');
   });
 
   it('ignores account and room-type columns in update requests', async () => {

@@ -1,5 +1,6 @@
 import { Controller, Get, Post, Query, Body, Request, BadRequestException, ParseIntPipe, Param, Patch, Delete, UseGuards, ValidationPipe } from "@nestjs/common";
 import { MessageService } from "./messages.service";
+import { MessageEventPublisher } from "./message-event.publisher";
 import { CreateMessageDto } from "./dto/create-messages.dto";
 import { UseInterceptors, UploadedFile } from '@nestjs/common';
 import { diskStorage } from 'multer';
@@ -11,7 +12,10 @@ import { JwtAuthGuard } from '../auth/jwt-auth-guard';
 @Controller('messages')
 @UseGuards(JwtAuthGuard)
 export class MessageController {
-	constructor(private readonly messageService: MessageService) { }
+	constructor(
+		private readonly messageService: MessageService,
+		private readonly messageEventPublisher: MessageEventPublisher,
+	) { }
 
 	@Get()
 	async getMessagesByRoom(
@@ -61,24 +65,34 @@ export class MessageController {
         if (!content || content.trim().length === 0) {
             throw new BadRequestException('Content cannot be empty');
         }
-        return this.messageService.editMessage(req.user.id, id, content.trim());
+        const message = await this.messageService.editMessage(req.user.id, id, content.trim());
+        this.announceChange(message.id, message.roomId);
+        return message;
     }
 
 	@Delete(':id')
 	async deleteMessage(
 			@Request() req,
 			@Param('id', ParseIntPipe) id: number,
-	) {
-			return this.messageService.deleteMessage(req.user.id, id);
+	): Promise<void> {
+			const message = await this.messageService.deleteMessage(req.user.id, id);
+			this.announceChange(message.id, message.roomId);
 	}
 
 	@Post(':id/reactions')
-	addReaction(
+	async addReaction(
 		@Request() req,
 		@Param('id', ParseIntPipe) messageId: number,
 		@Body('emoji') emoji: string
 	) {
-		return this.messageService.addReaction(req.user.id, messageId, emoji);
+		const { roomId, reaction } = await this.messageService.addReaction(req.user.id, messageId, emoji);
+		this.announceChange(messageId, roomId);
+		return reaction;
+	}
+
+	// Not awaited: the change is stored, so the response must not wait on Kafka.
+	private announceChange(messageId: number, roomId: number): void {
+		void this.messageEventPublisher.publishChange(messageId, roomId);
 	}
 
 

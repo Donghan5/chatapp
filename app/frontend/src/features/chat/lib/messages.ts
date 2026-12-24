@@ -1,4 +1,4 @@
-import type { Message } from "../types";
+import type { ChatRoom, Message, MessageChange, Reaction } from "../types";
 
 // crypto.randomUUID only exists in secure contexts; the k8s deployment serves plain HTTP,
 // so build a v4 UUID from getRandomValues, which is available everywhere.
@@ -26,4 +26,58 @@ export const mergeMessages = (current: Message[], incoming: Message[]): Message[
 export const latestMessageId = (messages: Message[]): number | null => {
     const ids = messages.map((message) => Number(message.id)).filter(Number.isFinite);
     return ids.length === 0 ? null : Math.max(...ids);
+};
+
+export const applyMessageChange = (messages: Message[], change: MessageChange): Message[] =>
+    messages.map((message) => {
+        if (String(message.id) !== String(change.id)) return message;
+        return {
+            ...message,
+            content: change.content,
+            reactions: change.reactions,
+            status: change.deleted ? "deleted" : message.status,
+        };
+    });
+
+// The user's own toggle, applied from the HTTP response. The messageUpdated event may
+// already have been applied, so this must not add the same reaction twice.
+export const applyOwnReaction = (
+    messages: Message[],
+    messageId: string,
+    emoji: string,
+    userId: number,
+    added: Reaction | null,
+): Message[] =>
+    messages.map((message) => {
+        if (String(message.id) !== String(messageId)) return message;
+        const others = (message.reactions ?? []).filter(
+            (reaction) => reaction.emoji !== emoji || Number(reaction.userId) !== userId,
+        );
+        return { ...message, reactions: added ? [...others, added] : others };
+    });
+
+// Keeps the room list from still showing the old text of an edited or deleted message.
+export const applyChangeToRooms = (rooms: ChatRoom[], change: MessageChange): ChatRoom[] =>
+    rooms.map((room) =>
+        room.lastMessageId !== undefined && String(room.lastMessageId) === String(change.id)
+            ? { ...room, lastMessage: change.deleted ? "Message deleted" : change.content }
+            : room,
+    );
+
+export interface ReactionSummary {
+    emoji: string;
+    count: number;
+    isMine: boolean;
+}
+
+// One entry per emoji, in the order each was first used.
+export const summarizeReactions = (reactions: Reaction[], currentUserId: number): ReactionSummary[] => {
+    const summaries = new Map<string, ReactionSummary>();
+    [...reactions].sort((a, b) => a.id - b.id).forEach(({ emoji, userId }) => {
+        const summary = summaries.get(emoji) ?? { emoji, count: 0, isMine: false };
+        summary.count += 1;
+        summary.isMine = summary.isMine || Number(userId) === currentUserId;
+        summaries.set(emoji, summary);
+    });
+    return Array.from(summaries.values());
 };

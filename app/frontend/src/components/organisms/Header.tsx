@@ -5,9 +5,12 @@ import { Avatar } from "../atoms/Avatar";
 
 interface HeaderProps {
   room: ChatRoom;
+  onToggleSearch: () => void;
+  // Omitted for direct messages, which have no group settings.
+  onOpenSettings?: () => void;
 }
 
-export const Header = ({ room }: HeaderProps) => {
+export const Header = ({ room, onToggleSearch, onOpenSettings }: HeaderProps) => {
   return (
     <header className="h-16 bg-gray-100 flex items-center px-4 border-b border-gray-200 z-10 w-full flex-shrink-0 justify-between">
       <div className="flex items-center flex-1 min-w-0">
@@ -25,7 +28,7 @@ export const Header = ({ room }: HeaderProps) => {
       </div>
 
       <div className="flex gap-1 text-gray-500 flex-shrink-0">
-        <Button variant="ghost" size="icon" title="Search">
+        <Button variant="ghost" size="icon" title="Search messages" aria-label="Search messages" onClick={onToggleSearch}>
           <svg
             viewBox="0 0 24 24"
             width="24"
@@ -36,7 +39,7 @@ export const Header = ({ room }: HeaderProps) => {
           </svg>
         </Button>
 
-        <Button variant="ghost" size="icon" title="Menv">
+        {onOpenSettings && <Button variant="ghost" size="icon" title="Group settings" aria-label="Group settings" onClick={onOpenSettings}>
           <svg
             viewBox="0 0 24 24"
             width="24"
@@ -45,7 +48,7 @@ export const Header = ({ room }: HeaderProps) => {
           >
             <path d="M12 7a2 2 0 110-4 2 2 0 010 4zm0 6a2 2 0 110-4 2 2 0 010 4zm0 6a2 2 0 110-4 2 2 0 010 4z" />
           </svg>
-        </Button>
+        </Button>}
       </div>
     </header>
   );

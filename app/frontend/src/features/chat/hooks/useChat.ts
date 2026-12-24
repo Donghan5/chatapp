@@ -2,9 +2,16 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { socket, initSocketAuth } from "../../../lib/socket";
 import { chatApi } from "../api/chatApi";
 import { joinRoomWithAck, sendMessageWithAck, SendMessageError } from "../api/chatSocket";
-import { createClientMessageId, latestMessageId, mergeMessages } from "../lib/messages";
+import {
+    applyChangeToRooms,
+    applyMessageChange,
+    applyOwnReaction,
+    createClientMessageId,
+    latestMessageId,
+    mergeMessages,
+} from "../lib/messages";
 import { syncRoom as runRoomSync, type SyncMode } from "../lib/roomSync";
-import type { ChatRoom, Message, MessageStatus } from "../types";
+import type { ChatRoom, Message, MessageChange, MessageStatus } from "../types";
 
 // A message whose delivery failed or could not be confirmed. Its text and clientMessageId
 // are kept so "send again" reuses the same key and the server can deduplicate it.
@@ -32,6 +39,7 @@ export const useChat = () => {
     const [typingUsers, setTypingUsers] = useState<Map<number, string>>(new Map());
     const [nextCursor, setNextCursor] = useState<number | null>(null);
     const [failedSends, setFailedSends] = useState<FailedSend[]>([]);
+    const [actionError, setActionError] = useState<string | null>(null);
     const messagesRef = useRef<Message[]>([]);
     messagesRef.current = messages;
     const viewRef = useRef<RoomView>({ roomId: null, seq: 0 });
@@ -103,6 +111,7 @@ export const useChat = () => {
                         ? {
                             ...room,
                             lastMessage: newMessage.content,
+                            lastMessageId: String(newMessage.id),
                             unreadCount:
                                 String(room.id) === currentRoomId
                                     ? 0
@@ -113,10 +122,17 @@ export const useChat = () => {
             );
         };
 
+        const handleMessageUpdated = (change: MessageChange) => {
+            setMessages((prev) => applyMessageChange(prev, change));
+            setRooms((prev) => applyChangeToRooms(prev, change));
+        };
+
         socket.on("newMessage", handleNewMessage);
+        socket.on("messageUpdated", handleMessageUpdated);
 
         return () => {
             socket.off("newMessage", handleNewMessage);
+            socket.off("messageUpdated", handleMessageUpdated);
         };
     }, []);
 
@@ -136,6 +152,8 @@ export const useChat = () => {
         setActiveRoomId(roomId);
         setMessages([]);
         setNextCursor(null);
+        setTypingUsers(new Map());
+        setActionError(null);
         setIsLoading(true);
 
         try {
@@ -147,18 +165,14 @@ export const useChat = () => {
         }
     };
 
-    const loadMessages = async (roomId: string) => {
-        const view = viewRef.current;
-        if (view.roomId !== String(roomId)) return;
-
-        try {
-            const response = await chatApi.getMessages(roomId);
-            if (!isCurrentView(view)) return;
-            setMessages(response.data || []);
-            setNextCursor(response.nextCursor);
-        } catch (error) {
-            console.error("Failed to load messages", error);
-        }
+    // After leaving a room: nothing is open and late results for it are ignored.
+    const closeRoom = () => {
+        viewRef.current = { roomId: null, seq: viewRef.current.seq + 1 };
+        messagesRef.current = [];
+        setActiveRoomId(null);
+        setMessages([]);
+        setNextCursor(null);
+        setIsLoading(false);
     };
 
     const loadMoreMessages = async () => {
@@ -227,6 +241,46 @@ export const useChat = () => {
         setFailedSends((prev) => prev.filter((item) => item.clientMessageId !== clientMessageId));
     };
 
+    // Applied from the HTTP response as well as from messageUpdated, so the user sees their
+    // own change even when live delivery is down. Resolves false when the request failed.
+    const runMessageAction = async (
+        request: () => Promise<(messages: Message[]) => Message[]>,
+        failure: string,
+    ): Promise<boolean> => {
+        const view = viewRef.current;
+        setActionError(null);
+        try {
+            const applyResult = await request();
+            if (isCurrentView(view)) setMessages(applyResult);
+            return true;
+        } catch (error) {
+            console.error(failure, error);
+            if (isCurrentView(view)) setActionError(failure);
+            return false;
+        }
+    };
+
+    const patchMessage = (messageId: string, patch: Partial<Message>) => (current: Message[]) =>
+        current.map((message) => (String(message.id) === String(messageId) ? { ...message, ...patch } : message));
+
+    const editMessage = (messageId: string, content: string) =>
+        runMessageAction(async () => {
+            const saved = await chatApi.editMessage(messageId, content);
+            return patchMessage(messageId, { content: saved.content });
+        }, "Could not edit the message. Try again.");
+
+    const deleteMessage = (messageId: string) =>
+        runMessageAction(async () => {
+            await chatApi.deleteMessage(messageId);
+            return patchMessage(messageId, { content: "", status: "deleted" });
+        }, "Could not delete the message. Try again.");
+
+    const toggleReaction = (messageId: string, emoji: string, userId: number) =>
+        runMessageAction(async () => {
+            const added = await chatApi.toggleReaction(messageId, emoji);
+            return (current) => applyOwnReaction(current, messageId, emoji, userId, added);
+        }, "Could not update the reaction. Try again.");
+
     const sendTyping = (isTyping: boolean) => {
         if (!activeRoomId) return;
 
@@ -242,6 +296,9 @@ export const useChat = () => {
             roomId: number;
             isTyping: boolean;
         }) => {
+            // The socket stays subscribed to rooms opened earlier.
+            if (String(roomId) !== String(activeRoomId)) return;
+
             setTypingUsers((prev) => {
                 const newMap = new Map(prev);
                 if (isTyping) {
@@ -268,18 +325,7 @@ export const useChat = () => {
             if (String(roomId) === String(activeRoomId)) {
                 setMessages(prev =>
                     prev.map(msg =>
-                        messageIds.includes(Number(msg.id)) ? { ...msg, status: 'read' as MessageStatus } : msg
-                    )
-                );
-            }
-        };
-
-        // I will check this logic
-        const handleMessagesDeleted = ({ roomId, messageIds }: { roomId: string; messageIds: number[] }) => {
-            if (String(roomId) === String(activeRoomId)) {
-                setMessages(prev =>
-                    prev.map(msg =>
-                        messageIds.includes(Number(msg.id)) ? { ...msg, status: 'deleted' as MessageStatus } : msg
+                        messageIds.includes(Number(msg.id)) && msg.status !== 'deleted' ? { ...msg, status: 'read' as MessageStatus } : msg
                     )
                 );
             }
@@ -288,13 +334,11 @@ export const useChat = () => {
         socket.on('userTyping', handleUserTyping);
         socket.on('messagesDelivered', handleMessagesDelivered);
         socket.on('messagesRead', handleMessagesRead);
-        socket.on('messagesDeleted', handleMessagesDeleted);
 
         return () => {
             socket.off('userTyping', handleUserTyping);
             socket.off('messagesDelivered', handleMessagesDelivered);
             socket.off('messagesRead', handleMessagesRead);
-            socket.off('messagesDeleted', handleMessagesDeleted);
         }
     }, [activeRoomId]);
 
@@ -315,7 +359,12 @@ export const useChat = () => {
         dismissFailedSend,
         isLoading, 
         createRoom, 
-        loadMessages, 
+        refreshRooms: loadRooms,
+        closeRoom,
+        editMessage,
+        deleteMessage,
+        toggleReaction,
+        actionError,
         loadMoreMessages,
         hasMore: !nextCursor,
         sendTyping, 

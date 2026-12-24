@@ -1,6 +1,7 @@
 import React, { useState, FormEvent, useRef, useEffect } from "react";
 import { Input } from "../atoms/Input";
 import { Button } from "../atoms/Button";
+import { createTypingNotifier } from "../../features/chat/lib/typingNotifier";
 
 interface MessageInputProps {
   onSendMessage: (message: string) => void;
@@ -15,23 +16,15 @@ export const MessageInput = ({
   placeholder = "Type your message...",
   disabled = false,
 }: MessageInputProps) => {
-  const [text, setText] = useState("");
   const [message, setMessage] = useState("");
-  const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const onTypingRef = useRef(onTyping);
+  onTypingRef.current = onTyping;
+  const [typing] = useState(() => createTypingNotifier((isTyping) => onTypingRef.current?.(isTyping)));
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setText(e.target.value);
-
-    onTyping?.(true);
-
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
-
-    typingTimeoutRef.current = setTimeout(() => {
-      onTyping?.(false);
-    }, 1500);
-  }
+    setMessage(e.target.value);
+    typing.keystroke();
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -40,16 +33,10 @@ export const MessageInput = ({
 
     onSendMessage(message.trim());
     setMessage("");
-    onTyping?.(false);
+    typing.stop();
   };
 
-  useEffect(() => {
-    return () => {
-      if (typingTimeoutRef.current) {
-        clearTimeout(typingTimeoutRef.current);
-      }
-    }
-  }, []);
+  useEffect(() => () => typing.stop(), [typing]);
 
   return (
     <form
@@ -58,7 +45,7 @@ export const MessageInput = ({
     >
       <Input
         value={message}
-        onChange={(e) => setMessage(e.target.value)}
+        onChange={handleChange}
         placeholder={placeholder}
         disabled={disabled}
         containerClassName="flex-1"
