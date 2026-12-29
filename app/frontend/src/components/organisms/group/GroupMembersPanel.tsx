@@ -13,15 +13,41 @@ interface GroupMembersPanelProps {
   isAdmin: boolean;
 }
 
-export const GroupMembersPanel = ({
-  room,
-  currentUser,
-  onUpdate,
-  isAdmin,
-}: GroupMembersPanelProps) => {
+interface ParticipantRowProps {
+  user: User;
+  isCurrentUser: boolean;
+  isCreator: boolean;
+  canRemove: boolean;
+  onRemove: (userId: number) => void;
+}
+
+const ParticipantRow = ({ user, isCurrentUser, isCreator, canRemove, onRemove }: ParticipantRowProps) => (
+  <div className="flex items-center justify-between group">
+    <div className="flex items-center gap-3">
+      <Avatar src={user.avatarUrl} name={user.username} size="sm" />
+      <div>
+        <p className="text-sm font-medium text-gray-900">
+          {user.username} {isCurrentUser && "(You)"}
+        </p>
+        {isCreator && (
+          <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">Admin</span>
+        )}
+      </div>
+    </div>
+    {canRemove && (
+      <button
+        onClick={() => onRemove(Number(user.id))}
+        className="text-red-500 text-xs opacity-0 group-hover:opacity-100 transition-opacity hover:underline"
+      >
+        Remove
+      </button>
+    )}
+  </div>
+);
+
+export const GroupMembersPanel = ({ room, currentUser, onUpdate, isAdmin }: GroupMembersPanelProps) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<User[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
 
   const handleSearch = async (query: string) => {
     setSearchQuery(query);
@@ -29,15 +55,12 @@ export const GroupMembersPanel = ({
       setSearchResults([]);
       return;
     }
-    setIsSearching(true);
     try {
       const users = await userApi.searchByUsername(query);
       const existingIds = new Set(room.participants?.map((p) => p.user.id));
       setSearchResults(users.filter((u) => !existingIds.has(u.id)));
     } catch (error) {
       console.error(error);
-    } finally {
-      setIsSearching(false);
     }
   };
 
@@ -47,7 +70,7 @@ export const GroupMembersPanel = ({
       onUpdate();
       setSearchQuery("");
       setSearchResults([]);
-    } catch (e) {
+    } catch {
       alert("Failed to add member");
     }
   };
@@ -57,28 +80,19 @@ export const GroupMembersPanel = ({
     try {
       await chatApi.removeParticipant(room.id, userId);
       onUpdate();
-    } catch (e) {
+    } catch {
       alert("Failed to remove member");
     }
   };
 
   return (
     <div className="space-y-4">
-      {/* Search & Add Member */}
       <div className="relative">
-        <Input
-          placeholder="Add new member..."
-          value={searchQuery}
-          onChange={(e) => handleSearch(e.target.value)}
-        />
+        <Input placeholder="Add new member..." value={searchQuery} onChange={(e) => handleSearch(e.target.value)} />
         {searchResults.length > 0 && (
           <div className="absolute top-full left-0 right-0 bg-white border shadow-lg rounded-b-lg mt-1 z-10 max-h-40 overflow-y-auto">
             {searchResults.map((user) => (
-              <div
-                key={user.id}
-                onClick={() => handleAddMember(Number(user.id))}
-                className="p-2 hover:bg-gray-50 cursor-pointer flex items-center gap-2"
-              >
+              <div key={user.id} onClick={() => handleAddMember(Number(user.id))} className="p-2 hover:bg-gray-50 cursor-pointer flex items-center gap-2">
                 <Avatar src={user.avatarUrl} name={user.username} size="sm" />
                 <span className="text-sm">{user.username}</span>
               </div>
@@ -87,40 +101,20 @@ export const GroupMembersPanel = ({
         )}
       </div>
 
-      {/* Members List */}
       <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
         {room.participants?.length || 0} Participants
       </h3>
       <div className="space-y-2">
-        {room.participants?.map((p) => {
-          const isCreator = room.createdBy?.id === p.user.id;
-          return (
-            <div key={p.user.id} className="flex items-center justify-between group">
-              <div className="flex items-center gap-3">
-                <Avatar src={p.user.avatarUrl} name={p.user.username} size="sm" />
-                <div>
-                  <p className="text-sm font-medium text-gray-900">
-                    {p.user.username} {p.user.id === currentUser.id && "(You)"}
-                  </p>
-                  {isCreator && (
-                    <span className="text-[10px] bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded">
-                      Admin
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {isAdmin && p.user.id !== currentUser.id && (
-                <button
-                  onClick={() => handleRemoveMember(Number(p.user.id))}
-                  className="text-red-500 text-xs opacity-0 group-hover:opacity-100 transition-opacity hover:underline"
-                >
-                  Remove
-                </button>
-              )}
-            </div>
-          );
-        })}
+        {room.participants?.map((p) => (
+          <ParticipantRow
+            key={p.user.id}
+            user={p.user}
+            isCurrentUser={p.user.id === currentUser.id}
+            isCreator={room.createdBy?.id === p.user.id}
+            canRemove={isAdmin && p.user.id !== currentUser.id}
+            onRemove={handleRemoveMember}
+          />
+        ))}
       </div>
     </div>
   );
