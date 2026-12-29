@@ -45,7 +45,7 @@ Where the README and the code disagree, this file follows **the code and the com
 - Preserve the user's existing changes. Run `git status --short` before you start, and never revert changes you did not make.
 - Some builds modify tracked files. `npm run build -w @chatapp/common-types` changes the tracked `packages/common-types/tsconfig.tsbuildinfo` [ran]. Do not commit that change unless it is intended.
 - `npm run lint -w backend` runs `eslint --fix` and modifies files. To check without modifying, use `cd app/backend && npx eslint "src/**/*.ts"`.
-- Commit, push, or open PRs only when the task asks for it. The exception is the local commits in steps 2 and 4 of the implementation and cross-review workflow (§8), which is part of that workflow.
+- Commit, push, or open PRs only when the user explicitly asks for or approves it.
 
 ---
 
@@ -277,6 +277,7 @@ Not verified [unverified]
 **Single responsibility**
 
 - Keep each function and module focused on one responsibility.
+- Keep regular functions within **40 lines**; when one exceeds that, split by responsibility rather than mechanically slicing lines. Test blocks (`describe`/`it`/`test`) are exempt, and React JSX components may run up to ~60–80 lines (extract hooks or subcomponents when logic grows).
 - NestJS controllers and gateways only parse input, extract the authenticated user, and send responses or events. Room permissions and persistence rules belong in the existing services (`ChatRoomService`, `MessageService`).
 - In React, split responsibilities like this:
   - UI: `components/`, `pages/`
@@ -304,7 +305,7 @@ Not verified [unverified]
 **Side effects and comments**
 
 - Side effects such as DB writes, Kafka publishes, and socket broadcasts must be visible in function names and call order, e.g. `persistMessage` → `broadcastMessage` → `ack`.
-- Comments explain design decisions and constraints, not what the code does.
+- Default to no comments in new code; express intent through clear naming and structure instead. Add a brief comment only when a non-obvious "why" (external constraint, invariant, or concurrency/security gotcha) cannot be expressed in code.
 
 **Change scope**
 
@@ -361,20 +362,16 @@ The user applies all DB migrations and verifies deployments, per §1.
 
 ## 8. Implementation and cross-review
 
-**Claude Code** owns implementation, tests, fixes, commits, and the final report.
-**Codex** and **agy** review independently in read-only mode. Neither reviewer edits files or commits changes.
+Detailed rules, prompts, dispatch matrix, and CLI invocation commands live in `agent-workflow.md`.
 
-1. Claude Code reads this guide, records the base commit (`git rev-parse HEAD`) and working tree
-   (`git status --short`), and creates a work branch if on `main`. Nothing is pushed.
-2. Claude Code implements the change, runs the relevant tests, stages only its own changes by
-   explicit path (never `git add -A` or `git commit -a`), and commits them locally.
-3. Claude Code sends both reviewers the same `git diff <base>..HEAD`, task criteria, §7.2,
-   and test results. Include the §1 restrictions in each request. Disable write access and
-   explicitly prohibit reading real `.env` files or connecting directly to any database.
-   - **Codex** checks the diff for correctness, regressions, and missing tests.
-   - **agy** checks compatibility with related modules, shared interfaces, and repository conventions.
-   - If either review fails or times out, report that review as unverified and retain the other result.
-4. Claude Code verifies each finding against the code and tests, resolves disagreements with a
-   recorded reason, and commits confirmed fixes separately. Record why any finding was rejected.
-5. Claude Code reruns relevant tests and reports each reviewer's status, findings and decisions,
-   fix commits, test results, and any unverified checks.
+**agy** owns implementation, verification, fixes, final decisions, and the final report.
+**Codex** and **Claude** review independently in read-only mode. Neither reviewer edits files or commits changes.
+
+1. `agy` reads this guide and `agent-workflow.md`, checks `git status --short` to preserve existing user changes, and confirms scope with the user first when a task is large or ambiguous.
+2. `agy` implements the change and runs the relevant verification commands (§5.1). Do not commit or push without explicit user approval.
+3. Based on the dispatch rules in `agent-workflow.md` §2, `agy` sends the working-tree diff (plus any newly added files), task criteria, §7.2 DoD, and verification results to **Codex** and/or **Claude** — via Herdr CLI when `HERDR_ENV=1`, or via non-interactive read-only CLI (`codex exec -s read-only --ephemeral -`, `claude -p --no-session-persistence --tools Read,Grep,Glob`) otherwise. Every request includes the §1 restrictions (read-only, no real `.env*` access, no direct DB access).
+   - **Codex** checks the diff for logic bugs, regressions, edge cases, and missing tests.
+   - **Claude** checks compatibility with related modules, shared policies, conventions, and requirements.
+   - If either review fails or times out, record that review as unverified and retain the other result.
+4. `agy` verifies each finding against the code and tests, resolves disagreements with a recorded rationale, applies confirmed fixes, and re-runs relevant checks (at most 2 review → fix cycles; hand off remaining items to the user).
+5. `agy` presents the final report (`agent-workflow.md` §8) covering change summary, verification results, reviewer findings and decisions, and any unverified or blocked checks.
