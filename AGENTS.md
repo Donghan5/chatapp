@@ -86,7 +86,6 @@ Infrastructure files
 | `scripts/` | `k8s-deploy.sh` (images, secret, infra, Kafka topic, rollout, check) and `docker-config.sh` (bypasses a missing Docker credential helper) |
 | `deploy.sh` | Alias for `make deploy`. **Do not run** (§1.2) |
 | `start-dev-env.sh` | Local Postgres 15, Redis, and Kafka containers plus topic creation. **Needs user confirmation** (§1.1) |
-| `local_build/` | Stale scripts. `run_backend.sh` runs a nonexistent `dist/index.js` |
 | `.github/workflows/main.yml` | `npm ci` → build → `npm test` → typecheck on Node 20, plus a Testcontainers integration job (§5.1) |
 
 ---
@@ -180,7 +179,7 @@ The frontend always calls its own origin.
 |---|---|---|
 | **k8s deploy** (`frontend-service` :80 → nginx) | nginx `location /api/` → `http://backend-service:3000`, prefix kept | nginx `location /socket.io/` → `backend-service:3000`, with Upgrade headers |
 | **Local dev** (Vite :5173 + `nest start --watch` :3000) | `vite.config.ts` proxies `/api` → `http://localhost:3000` | `vite.config.ts` proxies `/socket.io` → `http://localhost:3000` with `ws: true` [unverified: servers were not started] |
-| **Built frontend on another static server** (`local_build/serve_static.py`) | No proxy. Does not work | Does not work |
+| **Built frontend on a plain static server** | No proxy. Does not work | Does not work |
 
 Backend CORS: HTTP uses `origin: true, credentials: true`; the gateway uses `origin: '*'`.
 
