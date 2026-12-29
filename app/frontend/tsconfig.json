@@ -13,6 +13,6 @@
       "@chatapp/common-types": ["../../packages/common-types/src/index.ts"]
     }
   },
-  "include": ["**/*.ts", "**/*.tsx", "postcss.config.js"],
+  "include": ["**/*.ts", "**/*.tsx"],
   "exclude": ["node_modules", "dist"]
 }

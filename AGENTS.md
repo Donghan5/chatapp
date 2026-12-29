@@ -56,7 +56,7 @@ Pass the **package name** to `-w`: `frontend`, `backend`, or `@chatapp/common-ty
 
 | Workspace | Package name | Actual entry point | Notes |
 |---|---|---|---|
-| Frontend `app/frontend` | `frontend` | `index.html` → `/main.tsx` → `App.tsx` | Entry files live at the workspace root, not in `src/`. React 19, Vite 5, Tailwind 4, react-router 7. Routes: `/`, `/login`, `/signup`, `/dashboard` |
+| Frontend `app/frontend` | `frontend` | `index.html` → `/main.tsx` → `App.tsx` | Entry files live at the workspace root, not in `src/`. React 19, Vite 5, CSS Modules, react-router 7. Routes: `/`, `/login`, `/signup`, `/dashboard` |
 | Backend `app/backend` | `backend` | `src/main.ts` → `src/app.module.ts` | NestJS 11. Global prefix `api`. Listens on `PORT` (default 3000). The Kafka microservice is attached to the same process. Build output is `dist/main.js` |
 | Shared types `packages/common-types` | `@chatapp/common-types` | `src/index.ts` (`src/user.ts`) | `User` type. The frontend references the source directly through tsconfig `paths` |
 

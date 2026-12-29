@@ -12,7 +12,7 @@
 | M2 | 데이터와 배포 기반 | 일부 완료 |
 | M3 | 제품 기능 완성 | 일부 완료 |
 | M4 | 운영과 확장 | 예정 |
-| M3.5 | 하네스·클린코드·디자인 시스템 (CSS Modules) | 완료 (Tailwind 패키지 정리만 남음) |
+| M3.5 | 하네스·클린코드·디자인 시스템 (CSS Modules) | 완료 |
 
 ## M0. 긴급 결함
 
@@ -77,7 +77,7 @@
 - [x] 프론트엔드 1단계 리팩토링: 핵심 훅(`useChat`, `useAuth`, `useFriends`, `usePresence`) 분리, `usePresence` `connect` 리스너 누수 수정, `AvatarUploadModal` `axios` 경계 분리 및 object URL 정리, 단위 테스트 보강 (10 files / 51 tests). (`b761057`)
 - [x] 프론트엔드 2단계 리팩토링: 80줄 초과 대형 컴포넌트 8개 책임 분리 (레포 전체 초과 함수·컴포넌트 0건). (`dedd027`)
 - [x] 모던 WhatsApp Web 디자인 시스템(`DESIGN.md`, Light/Dark 시맨틱 CSS 변수 + Anti-AI-Slop 규칙) 수립 및 프론트엔드 29개 TSX 전체를 Tailwind CSS → CSS Modules(`*.module.css`)로 전환한다.
-- [ ] 기존 Tailwind 의존성(`tailwindcss`, `@tailwindcss/postcss`, `autoprefixer`)과 레거시 설정(`tailwind.config.ts`, `postcss.config.js`)을 제거한다. (사용자 확인 후 진행)
+- [x] 기존 Tailwind 의존성(`tailwindcss`, `@tailwindcss/postcss`, `autoprefixer`, `postcss`)과 레거시 설정(`tailwind.config.ts`, `postcss.config.js`)을 제거한다.
 
 **완료 기준:** `npm run typecheck`, `npm run build`, `npm test` 통과, TSX 내 Tailwind 클래스·원시 hex·외부 핫링크 이미지 0건.
 

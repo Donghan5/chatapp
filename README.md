@@ -11,7 +11,7 @@ This project is a full-stack chat application featuring a decoupled frontend and
 ### Frontend (`app/frontend`)
 - **Framework**: React 19
 - **Build Tool**: Vite
-- **Styling**: TailwindCSS 4
+- **Styling**: CSS Modules (`*.module.css`) + semantic CSS custom properties (`DESIGN.md`)
 - **Language**: TypeScript
 
 ### Backend (`app/backend`)
@@ -90,7 +90,7 @@ npm run start -w frontend      # :5173
 ## 📊 Current State Resume
 
 - **Architecture**: Monorepo structure established with `npm workspaces`.
-- **Frontend**: React app initialized with Vite and TailwindCSS.
+- **Frontend**: React app initialized with Vite and CSS Modules.
 - **Backend**: NestJS server with HTTP, Socket.IO and Kafka.
 - **Infrastructure**: Dockerfiles created for both services. Makefile and K8s manifests ready for local deployment.
 - **Dependencies**: Key libraries installed (pg, kafkajs, NestJS).
