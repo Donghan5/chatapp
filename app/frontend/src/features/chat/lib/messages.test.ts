@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
     applyChangeToRooms,
+    applyIncomingMessageToRooms,
     applyMessageChange,
     applyOwnReaction,
     createClientMessageId,
     latestMessageId,
+    markIdsAsRead,
+    markSentAsDelivered,
     mergeMessages,
+    patchMessage,
     summarizeReactions,
 } from "./messages";
 import type { ChatRoom, Message } from "../types";
@@ -94,5 +98,47 @@ describe("summarizeReactions", () => {
             { emoji: "😂", count: 1, isMine: false },
             { emoji: "👍", count: 2, isMine: true },
         ]);
+    });
+});
+
+describe("patchMessage", () => {
+    it("updates only the matching message by id", () => {
+        const result = patchMessage("2", { content: "updated" })([message(1), message(2)]);
+        expect(result).toEqual([message(1), { ...message(2), content: "updated" }]);
+    });
+});
+
+describe("applyIncomingMessageToRooms", () => {
+    const room = (id: string, unreadCount: number) =>
+        ({ id, lastMessage: "old", lastMessageId: "1", unreadCount }) as unknown as ChatRoom;
+
+    it("increments unreadCount for inactive rooms and resets to 0 for the active room", () => {
+        const incoming = { id: 9, roomId: "10", content: "hi" } as unknown as Message;
+        const inactive = applyIncomingMessageToRooms([room("10", 2), room("11", 1)], incoming, "11");
+        expect(inactive[0]).toMatchObject({ lastMessage: "hi", lastMessageId: "9", unreadCount: 3 });
+        expect(inactive[1]).toMatchObject({ lastMessage: "old", unreadCount: 1 });
+
+        const active = applyIncomingMessageToRooms([room("10", 2)], incoming, "10");
+        expect(active[0]).toMatchObject({ lastMessage: "hi", lastMessageId: "9", unreadCount: 0 });
+    });
+});
+
+describe("markSentAsDelivered and markIdsAsRead", () => {
+    it("transitions only sent messages to delivered", () => {
+        const msgs = [
+            { ...message(1), status: "sent" },
+            { ...message(2), status: "read" },
+            { ...message(3), status: "deleted" },
+        ] as Message[];
+        expect(markSentAsDelivered(msgs).map((m) => m.status)).toEqual(["delivered", "read", "deleted"]);
+    });
+
+    it("marks matching non-deleted messages as read", () => {
+        const msgs = [
+            { ...message(1), status: "delivered" },
+            { ...message(2), status: "deleted" },
+            { ...message(3), status: "sent" },
+        ] as Message[];
+        expect(markIdsAsRead(msgs, [1, 2]).map((m) => m.status)).toEqual(["read", "deleted", "sent"]);
     });
 });

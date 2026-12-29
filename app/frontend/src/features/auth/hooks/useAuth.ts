@@ -1,98 +1,90 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, type Dispatch, type SetStateAction } from "react";
 import { useNavigate } from "react-router-dom";
 import { authApi } from "../api/authApi";
 import type { LoginRequest, RegisterRequest } from "../types";
 import { endSession, isSessionRejected, startSession } from "../lib/session";
 import { User } from "@chatapp/common-types";
 
-export const useAuth = () => {
-  const [user, setUser] = useState<User | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+const extractAuthError = (err: unknown, fallback: string): string => {
+  const message = (err as { response?: { data?: { message?: string | string[] } } })?.response?.data?.message;
+  if (Array.isArray(message)) return message.join(". ");
+  return message || fallback;
+};
 
-  const navigate = useNavigate();
-
+const useRestoreSession = (
+  setUser: Dispatch<SetStateAction<User | null>>,
+  setIsLoading: Dispatch<SetStateAction<boolean>>,
+) => {
   useEffect(() => {
-    const initAuth = async () => {
-      const token = localStorage.getItem("jwtToken");
-      if (!token) {
+    const restore = async () => {
+      if (!localStorage.getItem("jwtToken")) {
         setIsLoading(false);
         return;
       }
-
       try {
-        const userData = await authApi.getMe();
-        setUser(userData);
+        setUser(await authApi.getMe());
       } catch (error) {
-        if (isSessionRejected(error)) {
-          endSession();
-        }
+        if (isSessionRejected(error)) endSession();
         setUser(null);
       } finally {
         setIsLoading(false);
       }
     };
+    void restore();
+  }, [setUser, setIsLoading]);
+};
 
-    initAuth();
-  }, []);
+interface AuthStateSetters {
+  setUser: Dispatch<SetStateAction<User | null>>;
+  setIsLoading: Dispatch<SetStateAction<boolean>>;
+  setError: Dispatch<SetStateAction<string | null>>;
+  navigate: ReturnType<typeof useNavigate>;
+}
 
-  const login = async (data: LoginRequest) => {
+const createAuthSubmit = ({ setUser, setIsLoading, setError, navigate }: AuthStateSetters) =>
+  async (
+    request: () => Promise<{ accessToken?: string; user: User }>,
+    fallbackError: string,
+  ) => {
     setIsLoading(true);
     setError(null);
-
     try {
-      const response = await authApi.login(data);
-
-      if (response.accessToken) {
-        startSession(response.accessToken);
-      }
+      const response = await request();
+      if (response.accessToken) startSession(response.accessToken);
       setUser(response.user);
-
       navigate("/dashboard");
-    } catch (err: any) {
-      const message = err.response?.data?.message || "Login failed";
-      setError(message);
+    } catch (err) {
+      setError(extractAuthError(err, fallbackError));
     } finally {
       setIsLoading(false);
     }
   };
 
-  const register = async (data: RegisterRequest) => {
-    setIsLoading(true);
-    setError(null);
+export const useAuth = () => {
+  const [user, setUser] = useState<User | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const navigate = useNavigate();
 
-    try {
-      const response = await authApi.register(data);
-
-      if (response.accessToken) {
-        startSession(response.accessToken);
-      }
-      setUser(response.user);
-      navigate("/dashboard");
-    } catch (err: any) {
-      const message = err.response?.data?.message;
-      setError(Array.isArray(message) ? message.join(". ") : message || "Registration failed");
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  useRestoreSession(setUser, setIsLoading);
+  const submit = createAuthSubmit({ setUser, setIsLoading, setError, navigate });
 
   const logout = async () => {
     try {
       endSession();
       setUser(null);
       navigate("/login");
-    } catch (err: any) {
+    } catch {
       setError("Failed to logout");
     }
   };
 
   return {
     user,
-    login,
-    logout,
     isLoading,
     error,
-    register,
+    login: (data: LoginRequest) => submit(() => authApi.login(data), "Login failed"),
+    register: (data: RegisterRequest) => submit(() => authApi.register(data), "Registration failed"),
+    logout,
   };
 };

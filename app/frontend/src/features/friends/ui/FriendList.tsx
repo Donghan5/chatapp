@@ -33,7 +33,6 @@ export const FriendList = ({ onStartChat, isUserOnline }: FriendListProps) => {
 
   return (
     <div className="flex flex-col h-full bg-white">
-      {/* Tabs */}
       <div className="flex border-b border-gray-100 px-2 pt-2">
         <button
           onClick={() => setActiveTab("friends")}

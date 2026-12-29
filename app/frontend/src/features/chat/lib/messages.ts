@@ -1,4 +1,4 @@
-import type { ChatRoom, Message, MessageChange, Reaction } from "../types";
+import type { ChatRoom, Message, MessageChange, MessageStatus, Reaction } from "../types";
 
 // crypto.randomUUID only exists in secure contexts; the k8s deployment serves plain HTTP,
 // so build a v4 UUID from getRandomValues, which is available everywhere.
@@ -81,3 +81,32 @@ export const summarizeReactions = (reactions: Reaction[], currentUserId: number)
     });
     return Array.from(summaries.values());
 };
+
+export const patchMessage = (messageId: string, patch: Partial<Message>) => (current: Message[]): Message[] =>
+    current.map((message) => (String(message.id) === String(messageId) ? { ...message, ...patch } : message));
+
+export const applyIncomingMessageToRooms = (
+    rooms: ChatRoom[],
+    newMessage: Message,
+    currentRoomId: string | null,
+): ChatRoom[] =>
+    rooms.map((room) =>
+        String(room.id) === String(newMessage.roomId)
+            ? {
+                ...room,
+                lastMessage: newMessage.content,
+                lastMessageId: String(newMessage.id),
+                unreadCount: String(room.id) === currentRoomId ? 0 : room.unreadCount + 1,
+            }
+            : room,
+    );
+
+export const markSentAsDelivered = (messages: Message[]): Message[] =>
+    messages.map((msg) => (msg.status === "sent" ? { ...msg, status: "delivered" as MessageStatus } : msg));
+
+export const markIdsAsRead = (messages: Message[], messageIds: number[]): Message[] =>
+    messages.map((msg) =>
+        messageIds.includes(Number(msg.id)) && msg.status !== "deleted"
+            ? { ...msg, status: "read" as MessageStatus }
+            : msg,
+    );
