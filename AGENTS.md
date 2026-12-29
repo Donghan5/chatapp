@@ -312,6 +312,11 @@ Not verified [unverified]
 - Limit changes to the code the task needs. Ship bulk formatting (`eslint --fix`) as a separate PR.
 - Preserve existing behavior, and test changed flows on both the success and failure paths.
 
+**Frontend UI and design system**
+
+- All frontend styling must follow `DESIGN.md` (Modern WhatsApp Web reference, CSS Modules `*.module.css` + semantic CSS custom properties in `app/frontend/src/styles/tokens.css`, Light + Dark variables, and the §6 Anti-AI-Slop bans).
+- Never introduce Tailwind utility classes, raw hex colors, off-palette hues, external hotlinked UI images, decorative blur blobs, or emoji UI icons in TSX/CSS modules.
+
 ---
 
 ## 7. Work order and definition of done

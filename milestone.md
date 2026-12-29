@@ -1,17 +1,18 @@
 # 마일스톤
 
-기준일 2026-12-16, 기준 커밋 `8e7bb87`. 목표는 MVP를 프로덕션 수준으로 올리는 것이다.
+기준일 2026-12-29 (최초 기준 2026-12-16 `8e7bb87`). 목표는 MVP를 프로덕션 수준으로 올리는 것이다.
 이전 MVP 기능 목록은 git 이력에 있다.
 
-항목은 코드 검토로 찾았고, 테스트로 재현한 것은 따로 표시한다. Codex 교차검증은 아직 하지 않았다.
+항목은 코드 검토로 찾았고, 테스트로 재현한 것은 따로 표시한다. 리팩토링·UI 전환 단계는 `agy` 구현 + `Codex`/`Claude` 병렬 교차리뷰를 거쳤다.
 
 | 단계 | 목표 | 상태 |
 |---|---|---|
 | M0 | 긴급 결함 제거 | 구현 완료, 머지 전 (`fix/m0-critical-defects`) |
-| M1 | 보안 기본선 | 예정 |
+| M1 | 보안 기본선 | 일부 완료 |
 | M2 | 데이터와 배포 기반 | 일부 완료 |
-| M3 | 제품 기능 완성 | 예정 |
+| M3 | 제품 기능 완성 | 일부 완료 |
 | M4 | 운영과 확장 | 예정 |
+| M3.5 | 하네스·클린코드·디자인 시스템 (CSS Modules) | 완료 (Tailwind 패키지 정리만 남음) |
 
 ## M0. 긴급 결함
 
@@ -33,7 +34,7 @@
 - [ ] 비밀번호 재설정과 이메일 인증을 추가한다.
 - [ ] CORS 허용 출처를 제한하고 helmet과 HTTPS를 적용한다.
 - [ ] 사용자 검색에서 이메일을 빼고 결과 수를 제한한다.
-- [ ] 참가자 정보를 찍는 `console.log`를 제거한다 (`getMyChatRooms`).
+- [x] 참가자 정보를 찍는 `console.log`를 제거한다 (`getMyChatRooms`). (`1130d26`)
 - [ ] 취약 의존성을 올리고(`npm audit --omit=dev` 25건) 오타 패키지 `axois`를 제거한다.
 
 **완료 기준:** high 이상 취약점이 0건이거나 예외 사유가 기록되어 있고, 권한 테스트가 CI에서 돈다.
@@ -65,9 +66,20 @@
 - [ ] 연결이 끊긴 동안의 수정과 삭제를 재접속 때 반영한다.
 - [ ] 열지 않은 방의 새 메시지도 받는다.
 - [ ] 파일을 객체 스토리지에 저장하고 권한을 확인해 내려준다.
-- [ ] 모바일 레이아웃과 접근성을 개선한다.
+- [x] 모바일 레이아웃과 접근성을 개선한다. (`<768px` 단일 패널 전환·뒤로가기, WCAG AA 대비, `useId()` 라벨·모달 닫기 버튼)
 
 **완료 기준:** 가입 → DM → 첨부 → 재접속 흐름이 Playwright E2E로 통과한다.
+
+## M3.5. 하네스·클린코드·디자인 시스템 (2026-12-29)
+
+- [x] `agy` 구현 / `Codex`·`Claude` 읽기 전용 병렬 리뷰 하네스를 구축한다 (`agent-workflow.md`, `AGENTS.md`). (`0dd7b74`)
+- [x] 백엔드 클린코드 리팩토링: 40줄 초과 함수 분리, `getMyChatRooms` 유저 로깅 제거, 자명 주석 정리, 단위 테스트 보강 (17 suites / 208 tests). (`1130d26`)
+- [x] 프론트엔드 1단계 리팩토링: 핵심 훅(`useChat`, `useAuth`, `useFriends`, `usePresence`) 분리, `usePresence` `connect` 리스너 누수 수정, `AvatarUploadModal` `axios` 경계 분리 및 object URL 정리, 단위 테스트 보강 (10 files / 51 tests). (`b761057`)
+- [x] 프론트엔드 2단계 리팩토링: 80줄 초과 대형 컴포넌트 8개 책임 분리 (레포 전체 초과 함수·컴포넌트 0건). (`dedd027`)
+- [x] 모던 WhatsApp Web 디자인 시스템(`DESIGN.md`, Light/Dark 시맨틱 CSS 변수 + Anti-AI-Slop 규칙) 수립 및 프론트엔드 29개 TSX 전체를 Tailwind CSS → CSS Modules(`*.module.css`)로 전환한다.
+- [ ] 기존 Tailwind 의존성(`tailwindcss`, `@tailwindcss/postcss`, `autoprefixer`)과 레거시 설정(`tailwind.config.ts`, `postcss.config.js`)을 제거한다. (사용자 확인 후 진행)
+
+**완료 기준:** `npm run typecheck`, `npm run build`, `npm test` 통과, TSX 내 Tailwind 클래스·원시 hex·외부 핫링크 이미지 0건.
 
 ## M4. 운영과 확장
 

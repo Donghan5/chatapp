@@ -36,6 +36,7 @@ All agents follow this document alongside the mandatory repository rules in `AGE
 | Situation | Reviewer(s) |
 |---|---|
 | Small fix, bug fix, local refactor | Codex |
+| Frontend UI / styling change | Claude (add Codex if logic/state also changed) |
 | Business logic change, performance optimization | Codex |
 | Test additions or test fixes | Codex |
 | Long logs, traces, or spec/requirement analysis | Claude |
@@ -161,7 +162,7 @@ Mandatory constraints (AGENTS.md §1):
 - Do NOT connect to any database or run TypeORM CLI commands.
 
 Look for:
-- Drift from existing architecture, conventions, and AGENTS.md §6 clean code rules (including the 40-line function length guideline and minimal-comments rule)
+- Drift from existing architecture, conventions, AGENTS.md §6 clean code rules (including the 40-line function length guideline and minimal-comments rule), and `DESIGN.md` (for frontend UI changes: semantic tokens, Light/Dark variables, and anti-AI-slop bans)
 - Bypassing or duplicating shared policies (e.g., `ChatRoomService.assertRoomMember`, `JwtAuthGuard` / `WsJwtGuard`, `MessageService.persistMessage`, frontend `components/` vs `features/*/hooks` vs `features/*/api` boundaries)
 - Broken callers, contract mismatches across `@chatapp/common-types`, backend API/Socket.IO events, and frontend consumers
 - Dead code or unnecessary abstractions introduced by the change
