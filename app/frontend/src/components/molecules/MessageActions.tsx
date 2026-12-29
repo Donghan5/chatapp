@@ -1,4 +1,5 @@
 import { useState } from "react";
+import styles from "./MessageActions.module.css";
 
 const EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "👏"];
 
@@ -8,29 +9,23 @@ interface MessageActionsProps {
   onDelete?: () => void;
 }
 
-// Hidden until the message is hovered or focused; always visible on touch screens.
 export const MessageActions = ({ onReact, onEdit, onDelete }: MessageActionsProps) => {
   const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const actionStyle = "rounded px-1 hover:text-gray-800 hover:underline";
 
   return (
-    <div
-      className={`mt-1 flex flex-wrap items-center gap-1 text-xs text-gray-500 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 ${
-        isPickerOpen ? "opacity-100" : "opacity-0"
-      }`}
-    >
+    <div className={styles.bar}>
       <button
         type="button"
         aria-expanded={isPickerOpen}
         onClick={() => setIsPickerOpen((open) => !open)}
-        className={actionStyle}
+        className={styles.action}
       >
         React
       </button>
-      {onEdit && <button type="button" onClick={onEdit} className={actionStyle}>Edit</button>}
-      {onDelete && <button type="button" onClick={onDelete} className={actionStyle}>Delete</button>}
+      {onEdit && <button type="button" onClick={onEdit} className={styles.action}>Edit</button>}
+      {onDelete && <button type="button" onClick={onDelete} className={styles.action}>Delete</button>}
       {isPickerOpen && (
-        <span className="flex gap-0.5 rounded-lg border border-gray-200 bg-white p-0.5">
+        <span className={styles.picker}>
           {EMOJIS.map((emoji) => (
             <button
               key={emoji}
@@ -40,7 +35,7 @@ export const MessageActions = ({ onReact, onEdit, onDelete }: MessageActionsProp
                 onReact(emoji);
                 setIsPickerOpen(false);
               }}
-              className="rounded p-1 text-base leading-none hover:bg-gray-100"
+              className={styles.emoji}
             >
               {emoji}
             </button>

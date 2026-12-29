@@ -1,7 +1,8 @@
-import React, { useState, FormEvent } from "react";
+import { useState, FormEvent } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { Input } from "../../../components/atoms/Input";
 import { Button } from "../../../components/atoms/Button";
+import styles from "./AuthForm.module.css";
 
 export const LoginForm = () => {
   const { login, isLoading, error } = useAuth();
@@ -10,17 +11,12 @@ export const LoginForm = () => {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-
     if (!email || !password) return;
-
     login({ email, password });
   };
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="flex flex-col gap-4 w-full max-w-sm mx-auto"
-    >
+    <form onSubmit={handleSubmit} className={styles.form}>
       <Input
         label="Email"
         type="email"
@@ -28,30 +24,26 @@ export const LoginForm = () => {
         placeholder="user@example.com"
         onChange={(e) => setEmail(e.target.value)}
       />
-
       <Input
         label="Password"
         type="password"
         value={password}
         onChange={(e) => setPassword(e.target.value)}
       />
-
       {error && (
-        <div className="p-3 text-sm text-red-600 bg-red-50 rounded-md flex items-center gap-2">
+        <div role="alert" className={styles.alert}>
           {error}
         </div>
       )}
-
       <Button
         type="submit"
         size="lg"
         variant="primary"
         disabled={isLoading || !email || !password}
-        className="w-full mt-2 shadow-md"
+        className={styles.submit}
       >
         {isLoading ? "Logging in..." : "Login"}
       </Button>
     </form>
   );
 };
-

@@ -9,6 +9,7 @@ import { User } from "@chatapp/common-types";
 import { ChatRoom } from "../../features/chat/types";
 import { chatApi } from "../../features/chat/api/chatApi";
 import { usePresence } from "../../features/chat/hooks/usePresence";
+import styles from "./SideBar.module.css";
 
 interface SideBarProps {
   user: User;
@@ -36,30 +37,43 @@ const SideBarHeader = ({ user, onOpenProfile, onOpenCreate, onLogout }: SideBarH
   });
 
   return (
-    <header className="h-16 flex items-center justify-between px-4 border-b border-gray-200 bg-white shrink-0">
-      <div className="relative" ref={menuRef}>
-        <div className="cursor-pointer hover:opacity-80 transition-opacity" onClick={() => setIsMenuOpen((prev) => !prev)}>
+    <header className={styles.header}>
+      <div className={styles.menuAnchor} ref={menuRef}>
+        <button
+          type="button"
+          className={styles.avatarBtn}
+          aria-label="Account menu"
+          onClick={() => setIsMenuOpen((prev) => !prev)}
+        >
           <Avatar src={user.avatarUrl || null} name={user.name || user.email?.split("@")[0] || "?"} size="md" />
-        </div>
+        </button>
         {isMenuOpen && (
-          <div className="absolute top-12 left-0 bg-white border border-gray-200 rounded-lg shadow-xl w-64 z-50 overflow-hidden">
-            <div className="p-4 border-b border-gray-100 bg-gray-50/50">
-              <h3 className="font-semibold text-gray-900 truncate">{user.name}</h3>
-              <p className="text-xs text-gray-500 truncate">{user.email}</p>
+          <div className={styles.menu}>
+            <div className={styles.menuHeader}>
+              <h3 className={styles.menuName}>{user.name}</h3>
+              <p className={styles.menuEmail}>{user.email}</p>
             </div>
-            <div className="p-1">
-              <button onClick={() => { setIsMenuOpen(false); onOpenProfile(); }} className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-md flex items-center gap-2">
+            <div className={styles.menuActions}>
+              <button
+                type="button"
+                onClick={() => { setIsMenuOpen(false); onOpenProfile(); }}
+                className={styles.menuItem}
+              >
                 Profile Settings
               </button>
-              <button onClick={() => { setIsMenuOpen(false); onLogout?.(); }} className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-md flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => { setIsMenuOpen(false); onLogout?.(); }}
+                className={`${styles.menuItem} ${styles.menuItemDanger}`}
+              >
                 Logout
               </button>
             </div>
           </div>
         )}
       </div>
-      <button onClick={onOpenCreate} className="text-gray-600 hover:bg-gray-100 p-2 rounded-full">
-        <svg className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <button type="button" onClick={onOpenCreate} aria-label="New chat" className={styles.iconBtn}>
+        <svg width="22" height="22" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
         </svg>
       </button>
@@ -76,7 +90,7 @@ interface ChatRoomListProps {
 
 const ChatRoomList = ({ rooms, activeRoomId, loading, onSelectRoom }: ChatRoomListProps) => {
   if (rooms.length === 0) {
-    return loading ? null : <div className="p-10 text-center text-gray-400 text-sm">No active conversations.</div>;
+    return loading ? null : <div className={styles.empty}>No active conversations.</div>;
   }
   return (
     <>
@@ -84,15 +98,15 @@ const ChatRoomList = ({ rooms, activeRoomId, loading, onSelectRoom }: ChatRoomLi
         <div
           key={room.id}
           onClick={() => onSelectRoom(room.id)}
-          className={`flex items-center gap-3 p-3 cursor-pointer border-b border-gray-100 hover:bg-gray-50 transition-colors ${activeRoomId === room.id ? "bg-gray-100" : ""}`}
+          className={`${styles.roomRow} ${activeRoomId === room.id ? styles.roomRowActive : ""}`.trim()}
         >
           <Avatar src={room.avatarUrl} name={room.name} size="md" />
-          <div className="flex-1 min-w-0">
-            <div className="flex justify-between items-baseline mb-1">
-              <h3 className="text-gray-900 font-medium truncate">{room.name}</h3>
-              <span className="text-xs text-gray-500">{room.updatedAt ? new Date(room.updatedAt).toLocaleDateString() : ""}</span>
+          <div className={styles.roomBody}>
+            <div className={styles.roomTop}>
+              <h3 className={styles.roomName}>{room.name}</h3>
+              <span className={styles.roomDate}>{room.updatedAt ? new Date(room.updatedAt).toLocaleDateString() : ""}</span>
             </div>
-            <p className="text-sm text-gray-500 truncate">{room.lastMessage || "No messages."}</p>
+            <p className={styles.roomPreview}>{room.lastMessage || "No messages."}</p>
           </div>
         </div>
       ))}
@@ -112,14 +126,13 @@ const SideBarTabs = ({
   viewMode: "chats" | "friends";
   onChange: (mode: "chats" | "friends") => void;
 }) => (
-  <div className="flex border-b border-gray-100 bg-white">
+  <div className={styles.tabs}>
     {SIDEBAR_TABS.map((tab) => (
       <button
         key={tab.id}
+        type="button"
         onClick={() => onChange(tab.id)}
-        className={`flex-1 py-3 text-sm font-semibold transition-colors ${
-          viewMode === tab.id ? "border-b-2 border-green-500 text-green-600" : "text-gray-500 hover:bg-gray-50"
-        }`}
+        className={`${styles.tab} ${viewMode === tab.id ? styles.tabActive : ""}`.trim()}
       >
         {tab.label}
       </button>
@@ -151,7 +164,7 @@ export const SideBar = ({
   };
 
   return (
-    <aside className="w-[30%] min-w-[320px] max-w-[420px] h-full flex flex-col border-r border-gray-200 bg-white z-20">
+    <aside className={`${styles.sidebar} ${activeRoomId ? styles.hiddenOnMobile : ""}`.trim()}>
       <SideBarHeader
         user={user}
         onOpenProfile={() => setIsProfileOpen(true)}
@@ -159,16 +172,16 @@ export const SideBar = ({
         onLogout={onLogout}
       />
       <SideBarTabs viewMode={viewMode} onChange={setViewMode} />
-      <div className="p-2 border-b border-gray-100 shrink-0">
+      <div className={styles.searchWrap}>
         <Input
           variant="filled"
           placeholder={viewMode === "chats" ? "Search Chat" : "Search Friend"}
-          className="text-sm"
+          className={styles.searchInput}
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
         />
       </div>
-      <div className="flex-1 overflow-y-auto custom-scrollbar">
+      <div className={styles.scrollArea}>
         {viewMode === "chats" ? (
           <ChatRoomList
             rooms={filteredRooms}

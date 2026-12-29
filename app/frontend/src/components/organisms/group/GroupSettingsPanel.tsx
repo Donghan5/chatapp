@@ -3,6 +3,7 @@ import { Button } from "../../atoms/Button";
 import { Input } from "../../atoms/Input";
 import { ChatRoom } from "../../../features/chat/types";
 import { chatApi } from "../../../features/chat/api/chatApi";
+import styles from "./GroupSettingsPanel.module.css";
 
 interface GroupSettingsPanelProps {
   room: ChatRoom;
@@ -29,19 +30,12 @@ export const GroupSettingsPanel = ({ room, onUpdate }: GroupSettingsPanelProps) 
   };
 
   return (
-    <div className="space-y-4">
+    <div className={styles.container}>
       <div>
-        <label className="block text-sm font-medium text-gray-700 mb-1">
-          Group Name
-        </label>
-        <div className="flex gap-2">
-          <Input
-            value={roomName}
-            onChange={(e) => setRoomName(e.target.value)}
-          />
-          <Button onClick={handleUpdateName} size="sm">
-            Save
-          </Button>
+        <label className={styles.label}>Group Name</label>
+        <div className={styles.row}>
+          <Input value={roomName} onChange={(e) => setRoomName(e.target.value)} containerClassName={styles.field} />
+          <Button onClick={handleUpdateName} size="sm">Save</Button>
         </div>
       </div>
     </div>

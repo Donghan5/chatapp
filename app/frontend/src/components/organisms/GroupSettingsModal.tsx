@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { User } from "@chatapp/common-types";
 import { ChatRoom } from "../../features/chat/types";
 import { chatApi } from "../../features/chat/api/chatApi";
+import styles from "./GroupSettingsModal.module.css";
 
 interface GroupSettingsModalProps {
   onClose: () => void;
@@ -82,25 +83,29 @@ const GroupInviteSection = ({ roomId, members, run, onInvited }: InviteSectionPr
   };
 
   return (
-    <div className="mb-6">
-      <h3 className="font-semibold mb-2">Invite Member</h3>
-      <div className="flex gap-2 mb-2">
+    <div className={styles.section}>
+      <h3 className={styles.sectionLabel}>Invite Member</h3>
+      <div className={styles.inlineRow}>
         <input
           type="text"
           value={inviteUsername}
           onChange={(e) => setInviteUsername(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleSearch()}
           placeholder="Search email or username..."
-          className="flex-1 px-3 py-2 border rounded-md"
+          className={styles.textInput}
         />
-        <button onClick={handleSearch} className="px-3 py-2 bg-gray-100 rounded-md">🔍</button>
+        <button onClick={handleSearch} aria-label="Search users" className={styles.searchBtn}>
+          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
+          </svg>
+        </button>
       </div>
       {searchResults.length > 0 && (
-        <div className="border rounded-md max-h-32 overflow-y-auto">
+        <div className={styles.resultsBox}>
           {searchResults.map((user) => (
-            <div key={user.id} className="flex justify-between p-2 hover:bg-gray-50">
+            <div key={user.id} className={styles.resultRow}>
               <span>{user.username}</span>
-              <button onClick={() => handleInvite(Number(user.id))} className="text-blue-500 text-sm">+ Add</button>
+              <button onClick={() => handleInvite(Number(user.id))} className={styles.addBtn}>+ Add</button>
             </div>
           ))}
         </div>
@@ -118,29 +123,30 @@ interface MemberRowProps {
 }
 
 const GroupMemberRow = ({ member, role, canManage, onUpdateRole, onRemove }: MemberRowProps) => (
-  <div className="flex items-center justify-between p-2 bg-gray-50 rounded">
-    <div className="flex items-center gap-2">
-      <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
+  <div className={styles.memberRow}>
+    <div className={styles.memberInfo}>
+      <div className={styles.memberAvatar}>
         {member.avatarUrl ? (
-          <img src={member.avatarUrl} alt="" className="w-full h-full object-cover rounded-full" />
+          <img src={member.avatarUrl} alt="" className={styles.memberAvatarImg} />
         ) : (
           member.username?.[0] || "?"
         )}
       </div>
-      <span className="text-sm">{member.username}</span>
-      {role === "admin" && <span className="text-xs text-blue-500">Admin</span>}
+      <span className={styles.memberName}>{member.username}</span>
+      {role === "admin" && <span className={styles.adminTag}>Admin</span>}
     </div>
     {canManage && (
-      <div className="flex gap-2">
+      <div className={styles.memberActions}>
         <select
+          aria-label="Member role"
           value={role}
           onChange={(e) => onUpdateRole(Number(member.id), e.target.value as "admin" | "user")}
-          className="text-xs px-2 py-1 border rounded"
+          className={styles.roleSelect}
         >
           <option value="user">User</option>
           <option value="admin">Admin</option>
         </select>
-        <button onClick={() => onRemove(Number(member.id))} className="text-red-500 text-sm">Remove</button>
+        <button onClick={() => onRemove(Number(member.id))} className={styles.removeBtn}>Remove</button>
       </div>
     )}
   </div>
@@ -154,29 +160,26 @@ interface RenameSectionProps {
 }
 
 const GroupRenameSection = ({ value, isCreator, onChange, onSave }: RenameSectionProps) => (
-  <div className="mb-6">
-    <label className="block text-sm font-medium mb-2">Group Name</label>
-    <div className="flex gap-2">
+  <div className={styles.section}>
+    <label htmlFor="group-name-input" className={styles.sectionLabel}>Group Name</label>
+    <div className={styles.inlineRow}>
       <input
+        id="group-name-input"
         type="text"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={!isCreator}
-        className="flex-1 px-3 py-2 border rounded-md disabled:bg-gray-100"
+        className={styles.textInput}
       />
       {isCreator && (
-        <button onClick={onSave} className="px-4 py-2 bg-blue-500 text-white rounded-md">Save</button>
+        <button onClick={onSave} className={styles.saveBtn}>Save</button>
       )}
     </div>
   </div>
 );
 
 export const GroupSettingsModal = ({
-  onClose,
-  room,
-  currentUser,
-  onRoomChanged,
-  onLeft,
+  onClose, room, currentUser, onRoomChanged, onLeft,
 }: GroupSettingsModalProps) => {
   const state = useGroupSettingsState(room, currentUser);
 
@@ -207,20 +210,24 @@ export const GroupSettingsModal = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 w-96 max-h-[80vh] overflow-y-auto">
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-bold">Group Settings</h2>
-          <button onClick={onClose} aria-label="Close" className="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+    <div className={styles.backdrop}>
+      <div className={styles.dialog}>
+        <div className={styles.header}>
+          <h2 className={styles.title}>Group Settings</h2>
+          <button onClick={onClose} aria-label="Close" className={styles.closeBtn}>
+            <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
-        {state.error && <p role="alert" className="mb-4 text-sm text-red-600">{state.error}</p>}
+        {state.error && <p role="alert" className={styles.alert}>{state.error}</p>}
         <GroupRenameSection value={state.newName} isCreator={state.isCreator} onChange={state.setNewName} onSave={handleSaveName} />
         {state.isAdmin && (
           <GroupInviteSection roomId={room.id} members={state.members} run={state.run} onInvited={state.loadMembers} />
         )}
-        <div className="mb-6">
-          <h3 className="font-semibold mb-2">Members ({state.members.length})</h3>
-          <div className="space-y-2 max-h-48 overflow-y-auto">
+        <div className={styles.section}>
+          <h3 className={styles.sectionLabel}>Members ({state.members.length})</h3>
+          <div className={styles.memberList}>
             {state.members.map((member) => (
               <GroupMemberRow
                 key={member.id}
@@ -233,7 +240,7 @@ export const GroupSettingsModal = ({
             ))}
           </div>
         </div>
-        <button onClick={handleLeaveGroup} className="w-full py-2 bg-red-500 text-white rounded-md">Leave Group</button>
+        <button onClick={handleLeaveGroup} className={styles.leaveBtn}>Leave Group</button>
       </div>
     </div>
   );

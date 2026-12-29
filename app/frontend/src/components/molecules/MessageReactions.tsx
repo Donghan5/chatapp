@@ -1,5 +1,6 @@
 import { summarizeReactions } from "../../features/chat/lib/messages";
 import type { Reaction } from "../../features/chat/types";
+import styles from "./MessageReactions.module.css";
 
 interface MessageReactionsProps {
   reactions: Reaction[];
@@ -11,7 +12,7 @@ export const MessageReactions = ({ reactions, currentUserId, onToggle }: Message
   if (reactions.length === 0) return null;
 
   return (
-    <div className="mt-1 flex flex-wrap gap-1">
+    <div className={styles.list}>
       {summarizeReactions(reactions, currentUserId).map(({ emoji, count, isMine }) => (
         <button
           key={emoji}
@@ -19,9 +20,7 @@ export const MessageReactions = ({ reactions, currentUserId, onToggle }: Message
           aria-pressed={isMine}
           aria-label={`${emoji} ${count}`}
           onClick={() => onToggle(emoji)}
-          className={`rounded-full border px-2 py-0.5 text-xs ${
-            isMine ? "border-blue-400 bg-blue-50 text-blue-700" : "border-gray-200 bg-white text-gray-700"
-          }`}
+          className={`${styles.pill} ${isMine ? styles.mine : ""}`.trim()}
         >
           {emoji} {count}
         </button>

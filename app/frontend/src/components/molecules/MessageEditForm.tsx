@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Button } from "../atoms/Button";
 import { Input } from "../atoms/Input";
+import styles from "./MessageEditForm.module.css";
 
 interface MessageEditFormProps {
   initialContent: string;
@@ -29,14 +30,14 @@ export const MessageEditForm = ({ initialContent, onSave, onClose }: MessageEdit
     <form
       onSubmit={handleSubmit}
       onKeyDown={(e) => e.key === "Escape" && onClose()}
-      className="flex items-start gap-2"
+      className={styles.form}
     >
       <Input
         autoFocus
         aria-label="Edit message"
         value={content}
         onChange={(e) => setContent(e.target.value)}
-        className="bg-white text-sm"
+        className={styles.input}
       />
       <Button type="submit" size="sm" disabled={isSaving || !content.trim()}>Save</Button>
       <Button type="button" variant="secondary" size="sm" onClick={onClose}>Cancel</Button>

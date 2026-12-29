@@ -2,6 +2,7 @@ import React, { useState, FormEvent, useRef, useEffect } from "react";
 import { Input } from "../atoms/Input";
 import { Button } from "../atoms/Button";
 import { createTypingNotifier } from "../../features/chat/lib/typingNotifier";
+import styles from "./MessageInput.module.css";
 
 interface MessageInputProps {
   onSendMessage: (message: string) => void;
@@ -13,7 +14,7 @@ interface MessageInputProps {
 export const MessageInput = ({
   onSendMessage,
   onTyping,
-  placeholder = "Type your message...",
+  placeholder = "Type a message",
   disabled = false,
 }: MessageInputProps) => {
   const [message, setMessage] = useState("");
@@ -28,9 +29,7 @@ export const MessageInput = ({
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-
     if (!message.trim() || disabled) return;
-
     onSendMessage(message.trim());
     setMessage("");
     typing.stop();
@@ -39,25 +38,17 @@ export const MessageInput = ({
   useEffect(() => () => typing.stop(), [typing]);
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      className="flex items-start gap-2 p-4 bg-white border-t border-gray-200"
-    >
+    <form onSubmit={handleSubmit} className={styles.composer}>
       <Input
+        aria-label="Message input"
         value={message}
         onChange={handleChange}
         placeholder={placeholder}
         disabled={disabled}
-        containerClassName="flex-1"
-        className="rounded-full"
+        containerClassName={styles.field}
+        className={styles.input}
       />
-
-      <Button
-        type="submit"
-        variant="send"
-        disabled={!message.trim() || disabled}
-        className="shrink-0 rounded-full px-6"
-      >
+      <Button type="submit" variant="send" disabled={!message.trim() || disabled} className={styles.send}>
         Send
       </Button>
     </form>

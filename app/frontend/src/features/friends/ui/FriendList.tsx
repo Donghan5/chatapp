@@ -4,6 +4,7 @@ import { useFriends } from "../hooks/useFriends";
 import type { FriendRequest } from "../api/friendsApi";
 import { Avatar } from "../../../components/atoms/Avatar";
 import { FriendRequestItem } from "./FriendRequestItem";
+import styles from "./FriendList.module.css";
 
 interface FriendListProps {
   onStartChat?: (userId: number) => void;
@@ -27,23 +28,24 @@ const FriendTabs = ({ activeTab, friendsCount, receivedCount, onSelect }: Friend
   ];
 
   return (
-    <div className="flex border-b border-gray-100 px-2 pt-2">
+    <div className={styles.tabs}>
       {tabs.map((tab) => (
         <button
           key={tab.id}
+          type="button"
           onClick={() => onSelect(tab.id)}
-          className={`flex-1 pb-2 text-xs font-semibold uppercase relative ${activeTab === tab.id ? "text-green-600" : "text-gray-500 hover:text-gray-700"}`}
+          className={`${styles.tab} ${activeTab === tab.id ? styles.tabActive : ""}`.trim()}
         >
           {tab.label}
           {tab.badge !== undefined && (
             <>
               {" "}
-              <span className={`ml-1 text-[10px] px-1.5 py-0.5 rounded-full ${tab.alert ? "bg-red-100 text-red-600" : "bg-gray-100"}`}>
+              <span className={`${styles.badge} ${tab.alert ? styles.badgeAlert : ""}`.trim()}>
                 {tab.badge}
               </span>
             </>
           )}
-          {activeTab === tab.id && <div className="absolute bottom-0 left-0 w-full h-0.5 bg-green-500" />}
+          {activeTab === tab.id && <div className={styles.tabIndicator} />}
         </button>
       ))}
     </div>
@@ -59,31 +61,23 @@ interface AcceptedFriendsTabProps {
 const AcceptedFriendsTab = ({ friends, onStartChat, isUserOnline }: AcceptedFriendsTabProps) => {
   if (friends.length === 0) {
     return (
-      <div className="text-center py-8">
-        <p className="text-sm text-gray-500 mb-2">No friends yet.</p>
-        <p className="text-xs text-gray-400">Search for users to add them!</p>
+      <div className={styles.empty}>
+        <p>No friends yet.</p>
+        <p className={styles.emptyHint}>Search for users to add them!</p>
       </div>
     );
   }
   return (
-    <div className="flex flex-col">
+    <div className={styles.stack}>
       {friends.map((friend) => (
-        <div
-          key={friend.id}
-          onClick={() => onStartChat?.(Number(friend.id))}
-          className="flex items-center justify-between p-3 hover:bg-gray-50 rounded-lg group transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="relative">
-              <Avatar src={friend.avatarUrl || null} name={friend.username || "?"} size="md" />
-              {isUserOnline?.(Number(friend.id)) && (
-                <div className="absolute bottom-0 right-0 w-3 h-3 bg-gray-300 border-2 border-white rounded-full" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <h4 className="text-sm font-medium text-gray-900 truncate">{friend.username}</h4>
-              <p className="text-xs text-gray-500 truncate">Click to chat</p>
-            </div>
+        <div key={friend.id} onClick={() => onStartChat?.(Number(friend.id))} className={styles.friendRow}>
+          <div className={styles.avatarWrap}>
+            <Avatar src={friend.avatarUrl || null} name={friend.username || "?"} size="md" />
+            {isUserOnline?.(Number(friend.id)) && <div className={styles.onlineDot} />}
+          </div>
+          <div className={styles.friendMeta}>
+            <h4 className={styles.friendName}>{friend.username}</h4>
+            <p className={styles.friendSub}>Click to chat</p>
           </div>
         </div>
       ))}
@@ -101,9 +95,9 @@ interface FriendRequestsTabProps {
 }
 
 const FriendRequestsTab = ({ requests, type, emptyText, onAccept, onReject, onCancel }: FriendRequestsTabProps) => (
-  <div className="flex flex-col gap-1">
+  <div className={styles.stack}>
     {requests.length === 0 ? (
-      <div className="text-center py-8 text-sm text-gray-500">{emptyText}</div>
+      <div className={styles.empty}>{emptyText}</div>
     ) : (
       requests.map((req) => (
         <FriendRequestItem
@@ -125,16 +119,16 @@ export const FriendList = ({ onStartChat, isUserOnline }: FriendListProps) => {
 
   if (isLoading) {
     return (
-      <div className="flex justify-center p-8">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-green-500" />
+      <div className={styles.loaderWrap}>
+        <div className={styles.spinner} />
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col h-full bg-white">
+    <div className={styles.container}>
       <FriendTabs activeTab={activeTab} friendsCount={friends.length} receivedCount={receivedRequests.length} onSelect={setActiveTab} />
-      <div className="flex-1 overflow-y-auto p-2">
+      <div className={styles.list}>
         {activeTab === "friends" && <AcceptedFriendsTab friends={friends} onStartChat={onStartChat} isUserOnline={isUserOnline} />}
         {activeTab === "received" && (
           <FriendRequestsTab requests={receivedRequests} type="received" emptyText="No friend requests received." onAccept={acceptRequest} onReject={rejectRequest} />
