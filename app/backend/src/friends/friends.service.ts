@@ -27,26 +27,7 @@ export class FriendsService {
             throw new NotFoundException('Recipient not found');
         }
 
-        const existing = await this.friendRepository.findOne({
-            where: [
-                { requester: { id: requesterId }, recipient: { id: recipientId } },
-                { requester: { id: recipientId }, recipient: { id: requesterId } },
-            ],
-        });
-
-        if (existing) {
-            if (existing.status === FriendStatus.ACCEPTED) {
-                throw new ConflictException('You are already friends with this user');
-            }
-
-            if (existing.status === FriendStatus.PENDING) {
-                throw new ConflictException('You have already sent a friend request to this user');
-            }
-
-            if (existing.status === FriendStatus.REJECTED) {
-                await this.friendRepository.remove(existing);
-            }
-        }
+        await this.rejectActiveOrRemoveRejectedRelation(requesterId, recipientId);
 
         const friendRequest = await this.friendRepository.create({
             requester: { id: requesterId },
@@ -57,6 +38,32 @@ export class FriendsService {
         await this.friendRepository.save(friendRequest);
 
         return friendRequest;
+    }
+
+    private async rejectActiveOrRemoveRejectedRelation(
+        requesterId: number,
+        recipientId: number,
+    ): Promise<void> {
+        const existing = await this.friendRepository.findOne({
+            where: [
+                { requester: { id: requesterId }, recipient: { id: recipientId } },
+                { requester: { id: recipientId }, recipient: { id: requesterId } },
+            ],
+        });
+
+        if (!existing) return;
+
+        if (existing.status === FriendStatus.ACCEPTED) {
+            throw new ConflictException('You are already friends with this user');
+        }
+
+        if (existing.status === FriendStatus.PENDING) {
+            throw new ConflictException('You have already sent a friend request to this user');
+        }
+
+        if (existing.status === FriendStatus.REJECTED) {
+            await this.friendRepository.remove(existing);
+        }
     }
 
     async getReceivedFriendRequests(userId: number) {
@@ -98,7 +105,6 @@ export class FriendsService {
     }
 
     async updateStatus(id: number, userId: number, updateFriendDto: UpdateFriendDto) {
-        // Update --> Accept or Reject
         const friendRequest = await this.friendRepository.findOne({
             where: { id },
             relations: ['recipient'],

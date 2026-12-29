@@ -4,12 +4,8 @@ import Redis from 'ioredis';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Message } from '../messages/entities/message.entity';
-/*
-	Role of this chat service
-	1. Connection between gateway and kafka
-	2. Socket session management (current client sessions)
-	3. Send a system message
-*/
+
+const SESSION_TTL_SECONDS = 86400;
 
 @Injectable()
 export class ChatService implements OnModuleDestroy {
@@ -41,8 +37,7 @@ export class ChatService implements OnModuleDestroy {
   }
 
   async addUser(userId: number, socketId: string) {
-    // expires in 24 hours (86400 seconds)
-    await this.redisClient.set(`user:session:${userId}`, socketId, 'EX', 86400);
+    await this.redisClient.set(`user:session:${userId}`, socketId, 'EX', SESSION_TTL_SECONDS);
     console.log(`User ${userId} added to session`);
   }
 

@@ -28,7 +28,6 @@ export class ChatRoomsController {
     return this.chatRoomService.createChatRoom(createChatRoomDto, req.user.id);
   }
 
-  // Returns the existing DM room for the pair, or creates one.
   @Post('dm')
   findOrCreateDM(
     @Request() req,

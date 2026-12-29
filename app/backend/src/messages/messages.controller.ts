@@ -12,6 +12,17 @@ import { JwtAuthGuard } from '../auth/jwt-auth-guard';
 // Joined emoji (families, flags, skin tones) take many UTF-16 units.
 const MAX_EMOJI_LENGTH = 32;
 
+const MESSAGE_UPLOAD_OPTIONS = {
+	storage: diskStorage({
+		destination: './uploads/messages',
+		filename: (req, file, cb) => {
+			const uniqueName = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+			cb(null, `${uniqueName}${extname(file.originalname)}`);
+		},
+	}),
+	limits: { fileSize: 10 * 1024 * 1024 },
+};
+
 @Controller('messages')
 @UseGuards(JwtAuthGuard)
 export class MessageController {
@@ -103,16 +114,7 @@ export class MessageController {
 
 
 	@Post('upload')
-	@UseInterceptors(FileInterceptor('file', {
-		storage: diskStorage({
-			destination: './uploads/messages',
-			filename: (req, file, cb) => {
-				const uniqueName = `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-				cb(null, `${uniqueName}${extname(file.originalname)}`);
-			}
-		}),
-		limits: { fileSize: 10 * 1024 * 1024 },
-	}))
+	@UseInterceptors(FileInterceptor('file', MESSAGE_UPLOAD_OPTIONS))
 	async uploadFile(
 		@UploadedFile() file: Express.Multer.File,
 		@Request() req,

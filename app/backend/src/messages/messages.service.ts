@@ -303,7 +303,6 @@ export class MessageService {
       await this.chatRoomService.assertRoomMember(userId, message.roomId);
 
       message.content = newContent;
-      // searchVector will be updated by the trigger
       return this.messageRepository.save(message);
   }
 

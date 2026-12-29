@@ -72,8 +72,44 @@ describe('FriendsService', () => {
 
       const result = await service.sendFriendRequest(1, { recipientId: 2 });
       
+      expect(result).toEqual({ id: 1 });
+      expect(mockFriendRepository.remove).not.toHaveBeenCalled();
       expect(mockFriendRepository.create).toHaveBeenCalled();
       expect(mockFriendRepository.save).toHaveBeenCalled();
+    });
+
+    it('should throw ConflictException without removing when already accepted', async () => {
+      mockUsersService.findUserById.mockResolvedValue({ id: 2 });
+      mockFriendRepository.findOne.mockResolvedValue({ id: 10, status: FriendStatus.ACCEPTED });
+
+      await expect(
+        service.sendFriendRequest(1, { recipientId: 2 }),
+      ).rejects.toThrow('You are already friends with this user');
+      expect(mockFriendRepository.remove).not.toHaveBeenCalled();
+    });
+
+    it('should throw ConflictException without removing when request is already pending', async () => {
+      mockUsersService.findUserById.mockResolvedValue({ id: 2 });
+      mockFriendRepository.findOne.mockResolvedValue({ id: 10, status: FriendStatus.PENDING });
+
+      await expect(
+        service.sendFriendRequest(1, { recipientId: 2 }),
+      ).rejects.toThrow('You have already sent a friend request to this user');
+      expect(mockFriendRepository.remove).not.toHaveBeenCalled();
+    });
+
+    it('should remove a previously rejected request before creating a new one', async () => {
+      const rejected = { id: 10, status: FriendStatus.REJECTED };
+      mockUsersService.findUserById.mockResolvedValue({ id: 2 });
+      mockFriendRepository.findOne.mockResolvedValue(rejected);
+      mockFriendRepository.create.mockReturnValue({ id: 11, status: FriendStatus.PENDING });
+      mockFriendRepository.save.mockResolvedValue({ id: 11, status: FriendStatus.PENDING });
+
+      const result = await service.sendFriendRequest(1, { recipientId: 2 });
+
+      expect(mockFriendRepository.remove).toHaveBeenCalledWith(rejected);
+      expect(mockFriendRepository.save).toHaveBeenCalled();
+      expect(result).toEqual({ id: 11, status: FriendStatus.PENDING });
     });
   });
   

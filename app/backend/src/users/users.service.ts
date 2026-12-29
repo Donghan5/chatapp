@@ -63,10 +63,7 @@ export class UsersService {
 
 	async updateSettings(id: number, dto: UpdateSettingsDto): Promise<User> {
 		const user = await this.getMyProfile(id);
-
-		// Merge settings
 		user.settings = { ...user.settings, ...dto };
-
 		return await this.userRepository.save(user);
 	}
 

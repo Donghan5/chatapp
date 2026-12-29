@@ -43,7 +43,6 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
 	@WebSocketServer()
 	server: Server;
 
-	// Map userId to socketId
 	private connectedUsers = new Map<number, string>();
 	private readonly logger = new Logger(ChatGateway.name);
 

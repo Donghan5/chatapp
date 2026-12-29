@@ -4,6 +4,7 @@ import {
     BadRequestException,
     NotFoundException,
     ForbiddenException,
+    Logger,
 } from '@nestjs/common';
 import { CreateChatRoomDto } from './dto/create-chat-room.dto';
 import { ChatRoom } from './entities/chat-room.entity';
@@ -15,6 +16,8 @@ import { UpdateChatRoomDto } from './dto/update-chat-room.dto';
 
 @Injectable()
 export class ChatRoomService {
+    private readonly logger = new Logger(ChatRoomService.name);
+
     constructor(
         @InjectRepository(ChatRoom)
         private chatRoomRepository: Repository<ChatRoom>,
@@ -51,19 +54,7 @@ export class ChatRoomService {
 
         try {
             const manager = queryRunner.manager;
-
-            let roomName = createChatRoomDto.name;
-            if (!createChatRoomDto.isGroup && !roomName) {
-                roomName = '';
-            } else if (!roomName) {
-                const creator = await manager.findOne(User, { where: { id: creatorId } });
-                const names = [creator?.username || creator?.email?.split('@')[0]];
-                if (createChatRoomDto.inviteUserIds?.length) {
-                    const invitedUsers = await manager.find(User, { where: { id: In(createChatRoomDto.inviteUserIds) } });
-                    names.push(...invitedUsers.map(u => u.username || u.email?.split('@')[0]));
-                }
-                roomName = names.filter(n => n).join(', ') || 'New Chat';
-            }
+            const roomName = await this.resolveInitialRoomName(manager, createChatRoomDto, creatorId);
 
             const newRoom = manager.create(ChatRoom, {
                 name: roomName,
@@ -73,23 +64,53 @@ export class ChatRoomService {
             });
 
             const savedRoom = await manager.save(newRoom);
-
             await this.addParticipant(manager, savedRoom.id, creatorId, true);
-
-            if (createChatRoomDto.inviteUserIds) {
-                for (const userId of createChatRoomDto.inviteUserIds) {
-                    await this.addParticipant(manager, savedRoom.id, userId, false);
-                }
-            }
+            await this.addInvitedParticipants(manager, savedRoom.id, createChatRoomDto.inviteUserIds);
 
             await queryRunner.commitTransaction();
             return savedRoom;
         } catch (error) {
             await queryRunner.rollbackTransaction();
-            console.error(error);
+            this.logger.error('Failed to create chat room', error instanceof Error ? error.stack : String(error));
             throw new InternalServerErrorException('Failed to create chat room');
         } finally {
             await queryRunner.release();
+        }
+    }
+
+    private async resolveInitialRoomName(
+        manager: EntityManager,
+        createChatRoomDto: CreateChatRoomDto,
+        creatorId: number,
+    ): Promise<string> {
+        if (createChatRoomDto.name) return createChatRoomDto.name;
+        if (!createChatRoomDto.isGroup) return '';
+
+        const creator = await manager.findOne(User, { where: { id: creatorId } });
+        const names = [this.formatUserDisplayName(creator)];
+
+        if (createChatRoomDto.inviteUserIds?.length) {
+            const invitedUsers = await manager.find(User, {
+                where: { id: In(createChatRoomDto.inviteUserIds) },
+            });
+            names.push(...invitedUsers.map((user) => this.formatUserDisplayName(user)));
+        }
+
+        return names.filter(Boolean).join(', ') || 'New Chat';
+    }
+
+    private formatUserDisplayName(user?: User | null): string | undefined {
+        return user?.username || user?.email?.split('@')[0];
+    }
+
+    private async addInvitedParticipants(
+        manager: EntityManager,
+        roomId: number,
+        inviteUserIds?: number[],
+    ): Promise<void> {
+        if (!inviteUserIds?.length) return;
+        for (const invitedUserId of inviteUserIds) {
+            await this.addParticipant(manager, roomId, invitedUserId, false);
         }
     }
 
@@ -117,54 +138,43 @@ export class ChatRoomService {
         if (myRoomIds.length === 0) return [];
 
         const rooms = await this.chatRoomRepository.find({
-            where: { id: In(myRoomIds.map(r => r.roomId)) },
+            where: { id: In(myRoomIds.map((r) => r.roomId)) },
             relations: ['participants', 'participants.user', 'createdBy'],
             order: { lastMessageAt: 'DESC' },
         });
 
         const roomsWithUnread = await Promise.all(
-            rooms.map(async (room) => {
-                const myParticipant = room.participants.find(p => p.userId === userId);
-                const lastReadAt = myParticipant?.lastReadAt || new Date(0);
-
-                let displayName = room.name;
-                if (!room.isGroupChat) {
-                    console.log('[getMyChatRooms] userId:', userId, 'type:', typeof userId);
-                    console.log('[getMyChatRooms] participants:', JSON.stringify(room.participants.map(p => ({
-                        userId: p.userId,
-                        userIdFromUser: p.user?.id,
-                        userIdType: typeof p.user?.id
-                    }))));
-
-                    const otherParticipant = room.participants.find(p => p.user.id !== userId);
-                    console.log('[getMyChatRooms] otherParticipant:', JSON.stringify(otherParticipant));
-                    console.log('[getMyChatRooms] username:', otherParticipant?.user?.username);
-                    console.log('[getMyChatRooms] email:', otherParticipant?.user?.email);
-                    if (otherParticipant) {
-                        displayName = otherParticipant.user.username 
-                            || otherParticipant.user.email?.split('@')[0] 
-                            || room.name 
-                            || 'Unknown';
-                    }
-                }
-                console.log('[getMyChatRooms] Final displayName:', displayName);
-                const unreadCount = await this.dataSource.getRepository('Message').count({
-                    where: {
-                        roomId: room.id,
-                        createdAt: MoreThan(lastReadAt),
-                        senderId: Not(userId),
-                    }
-                });
-
-                return {
-                    ...room,
-                    name: displayName,
-                    unreadCount,
-                };
-            })
+            rooms.map((room) => this.toRoomWithUnread(room, userId)),
         );
 
         return roomsWithUnread as unknown as ChatRoom[];
+    }
+
+    private async toRoomWithUnread(room: ChatRoom, userId: number) {
+        const myParticipant = room.participants.find((p) => p.userId === userId);
+        const lastReadAt = myParticipant?.lastReadAt || new Date(0);
+        const unreadCount = await this.dataSource.getRepository('Message').count({
+            where: {
+                roomId: room.id,
+                createdAt: MoreThan(lastReadAt),
+                senderId: Not(userId),
+            },
+        });
+
+        return {
+            ...room,
+            name: this.resolveRoomDisplayName(room, userId),
+            unreadCount,
+        };
+    }
+
+    private resolveRoomDisplayName(room: ChatRoom, userId: number): string {
+        if (room.isGroupChat) return room.name;
+
+        const otherParticipant = room.participants.find((p) => p.user.id !== userId);
+        if (!otherParticipant) return room.name;
+
+        return this.formatUserDisplayName(otherParticipant.user) || room.name || 'Unknown';
     }
 
     // Single room membership policy shared by HTTP (messages, room detail, invite)
@@ -200,16 +210,10 @@ export class ChatRoomService {
         });
 
         if (!room) throw new NotFoundException('Chat room not found');
-        
-        if (!room.isGroupChat && requesterId) {
-        const otherParticipant = room.participants.find(p => p.user.id !== requesterId);
-        if (otherParticipant) {
-            room.name = otherParticipant.user.username 
-                || otherParticipant.user.email?.split('@')[0] 
-                || room.name 
-                || 'Unknown';
+
+        if (requesterId) {
+            room.name = this.resolveRoomDisplayName(room, requesterId);
         }
-    }
         return room;
     }
 
@@ -304,11 +308,9 @@ export class ChatRoomService {
 
 
     async findOrCreateDMRoom(userId1: number, userId2: number): Promise<ChatRoom> {
-        // Ensure we don't create a DM with yourself
         if (userId1 === userId2) {
             throw new BadRequestException('Cannot create DM with yourself');
         }
-        // 1. Find existing DM room between these two users
         const existingRoom = await this.chatRoomRepository
             .createQueryBuilder('room')
             .innerJoin('room.participants', 'p1', 'p1.userId = :userId1', { userId1 })
@@ -318,7 +320,6 @@ export class ChatRoomService {
         if (existingRoom) {
             return this.getChatRoomById(existingRoom.id, userId1);
         }
-        // 2. Create new DM room
         const [user1, user2] = await Promise.all([
             this.userRepository.findOne({ where: { id: userId1 } }),
             this.userRepository.findOne({ where: { id: userId2 } }),
@@ -328,7 +329,7 @@ export class ChatRoomService {
         }
         return this.createRoomWithParticipants(
             {
-            name: '', // Will auto-generate from usernames
+            name: '',
             isGroup: false,
             inviteUserIds: [userId2],
             },
