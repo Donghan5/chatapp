@@ -11,9 +11,6 @@ import { Message } from '../../messages/entities/message.entity';
 import { RoomParticipant } from '../../chat-rooms/entities/room-participant.entity';
 import { Friend } from '../../friends/entities/friend.entity';
 
-/*
-	User settings (basic)
-*/
 export interface UserSettings {
   theme: 'light' | 'dark' | 'system';
   isPushEnabled: boolean;
@@ -63,7 +60,6 @@ export class User {
   })
   settings: UserSettings;
 
-  // Chat room which user made
   @OneToMany(() => ChatRoom, (chatRoom) => chatRoom.createdBy)
   createdChatRooms: ChatRoom[];
 

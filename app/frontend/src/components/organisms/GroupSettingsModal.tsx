@@ -2,189 +2,245 @@ import { useState, useEffect } from "react";
 import { User } from "@chatapp/common-types";
 import { ChatRoom } from "../../features/chat/types";
 import { chatApi } from "../../features/chat/api/chatApi";
+import styles from "./GroupSettingsModal.module.css";
 
 interface GroupSettingsModalProps {
-  isOpen: boolean;
   onClose: () => void;
   room: ChatRoom;
   currentUser: User;
-  onUpdateRoom: () => void;
+  onRoomChanged: () => void;
+  onLeft: () => void;
 }
 
-export const GroupSettingsModal = ({
-  isOpen,
-  onClose,
-  room,
-  currentUser,
-  onUpdateRoom
-}: GroupSettingsModalProps) => {
-  const [members, setMembers] = useState<(User & { role?: string })[]>([]);
+type GroupMember = User & { role?: string };
+type RoleMap = { [userId: number]: "admin" | "user" };
+
+const useGroupSettingsState = (room: ChatRoom, currentUser: User) => {
+  const [members, setMembers] = useState<GroupMember[]>([]);
   const [newName, setNewName] = useState(room.name);
-  const [memberRoles, setMemberRoles] = useState<{ [userId: number]: 'admin' | 'user' }>({});
+  const [memberRoles, setMemberRoles] = useState<RoleMap>({});
   const [isAdmin, setIsAdmin] = useState(false);
+  // Only the creator may rename a group; other settings require admin.
+  const [isCreator, setIsCreator] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadMembers = async () => {
+    const fetchedRoom = await chatApi.getRoom(String(room.id));
+    const participants = fetchedRoom.participants ?? [];
+    const currentUserId = Number(currentUser.id);
+    setMembers(participants.map((p) => ({ ...p.user, role: p.role })));
+    setMemberRoles(Object.fromEntries(participants.map((p) => [p.userId, p.role])));
+    setIsAdmin(participants.some((p) => Number(p.userId) === currentUserId && p.role === "admin"));
+    setIsCreator(Number(fetchedRoom.createdBy?.id) === currentUserId);
+  };
+
+  const run = async (action: () => Promise<unknown>, failure: string): Promise<boolean> => {
+    setError(null);
+    try {
+      await action();
+      return true;
+    } catch (cause) {
+      console.error(failure, cause);
+      setError(failure);
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    void run(loadMembers, "Could not load the group.");
+  }, [room.id, currentUser.id]);
+
+  return { members, newName, setNewName, memberRoles, isAdmin, isCreator, error, loadMembers, run };
+};
+
+interface InviteSectionProps {
+  roomId: string;
+  members: GroupMember[];
+  run: (action: () => Promise<unknown>, failure: string) => Promise<boolean>;
+  onInvited: () => Promise<void>;
+}
+
+const GroupInviteSection = ({ roomId, members, run, onInvited }: InviteSectionProps) => {
   const [inviteUsername, setInviteUsername] = useState("");
   const [searchResults, setSearchResults] = useState<User[]>([]);
 
-  useEffect(() => {
-    if (isOpen) {
-      chatApi.getRoom(room.id.toString()).then((fetchedRoom) => {
-        const users = fetchedRoom.participants?.map(p => ({
-          ...p.user,
-          role: p.role
-        })) || [];
-        setMembers(users);
+  const handleSearch = async () => {
+    if (inviteUsername.trim().length < 2) return;
+    await run(async () => {
+      const results = await chatApi.searchUsers(inviteUsername.trim());
+      const memberIds = new Set(members.map((m) => Number(m.id)));
+      setSearchResults(results.filter((u) => !memberIds.has(Number(u.id))));
+    }, "Could not search users.");
+  };
 
-        const rolesMap: { [userId: number]: 'admin' | 'user' } = {};
-        fetchedRoom.participants?.forEach(p => {
-          rolesMap[p.userId] = p.role;
-        });
-        setMemberRoles(rolesMap);
+  const handleInvite = async (userId: number) => {
+    await run(async () => {
+      await chatApi.inviteUser(roomId, userId);
+      setSearchResults([]);
+      setInviteUsername("");
+      await onInvited();
+    }, "Could not add the member.");
+  };
 
-        const currentParticipant = fetchedRoom.participants?.find(
-          p => Number(p.userId) === Number(currentUser.id)
-        );
-        setIsAdmin(currentParticipant?.role === 'admin');
-      });
-    }
-  }, [isOpen, room.id, currentUser.id]);
+  return (
+    <div className={styles.section}>
+      <h3 className={styles.sectionLabel}>Invite Member</h3>
+      <div className={styles.inlineRow}>
+        <input
+          type="text"
+          value={inviteUsername}
+          onChange={(e) => setInviteUsername(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+          placeholder="Search email or username..."
+          className={styles.textInput}
+        />
+        <button onClick={handleSearch} aria-label="Search users" className={styles.searchBtn}>
+          <svg width="18" height="18" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" />
+          </svg>
+        </button>
+      </div>
+      {searchResults.length > 0 && (
+        <div className={styles.resultsBox}>
+          {searchResults.map((user) => (
+            <div key={user.id} className={styles.resultRow}>
+              <span>{user.username}</span>
+              <button onClick={() => handleInvite(Number(user.id))} className={styles.addBtn}>+ Add</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+interface MemberRowProps {
+  member: GroupMember;
+  role: "admin" | "user";
+  canManage: boolean;
+  onUpdateRole: (userId: number, role: "admin" | "user") => void;
+  onRemove: (userId: number) => void;
+}
+
+const GroupMemberRow = ({ member, role, canManage, onUpdateRole, onRemove }: MemberRowProps) => (
+  <div className={styles.memberRow}>
+    <div className={styles.memberInfo}>
+      <div className={styles.memberAvatar}>
+        {member.avatarUrl ? (
+          <img src={member.avatarUrl} alt="" className={styles.memberAvatarImg} />
+        ) : (
+          member.username?.[0] || "?"
+        )}
+      </div>
+      <span className={styles.memberName}>{member.username}</span>
+      {role === "admin" && <span className={styles.adminTag}>Admin</span>}
+    </div>
+    {canManage && (
+      <div className={styles.memberActions}>
+        <select
+          aria-label="Member role"
+          value={role}
+          onChange={(e) => onUpdateRole(Number(member.id), e.target.value as "admin" | "user")}
+          className={styles.roleSelect}
+        >
+          <option value="user">User</option>
+          <option value="admin">Admin</option>
+        </select>
+        <button onClick={() => onRemove(Number(member.id))} className={styles.removeBtn}>Remove</button>
+      </div>
+    )}
+  </div>
+);
+
+interface RenameSectionProps {
+  value: string;
+  isCreator: boolean;
+  onChange: (name: string) => void;
+  onSave: () => void;
+}
+
+const GroupRenameSection = ({ value, isCreator, onChange, onSave }: RenameSectionProps) => (
+  <div className={styles.section}>
+    <label htmlFor="group-name-input" className={styles.sectionLabel}>Group Name</label>
+    <div className={styles.inlineRow}>
+      <input
+        id="group-name-input"
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        disabled={!isCreator}
+        className={styles.textInput}
+      />
+      {isCreator && (
+        <button onClick={onSave} className={styles.saveBtn}>Save</button>
+      )}
+    </div>
+  </div>
+);
+
+export const GroupSettingsModal = ({
+  onClose, room, currentUser, onRoomChanged, onLeft,
+}: GroupSettingsModalProps) => {
+  const state = useGroupSettingsState(room, currentUser);
 
   const handleSaveName = async () => {
-    if (newName.trim() && newName !== room.name) {
-      await chatApi.updateRoomName(room.id, newName.trim());
-      onUpdateRoom();
-    }
+    const name = state.newName.trim();
+    if (!name || name === room.name) return;
+    if (await state.run(() => chatApi.updateRoomName(room.id, name), "Could not rename the group.")) onRoomChanged();
   };
 
   const handleRemoveMember = async (userId: number) => {
     if (!confirm("Remove this member?")) return;
-    await chatApi.removeParticipant(room.id, userId);
-    setMembers(prev => prev.filter(m => Number(m.id) !== userId));
+    await state.run(async () => {
+      await chatApi.removeParticipant(room.id, userId);
+      await state.loadMembers();
+    }, "Could not remove the member.");
   };
 
-  const handleUpdateRole = async (userId: number, role: 'admin' | 'user') => {
-    await chatApi.updateParticipantRole(room.id, userId, role);
-    setMemberRoles(prev => ({ ...prev, [userId]: role }));
-  };
+  const handleUpdateRole = (userId: number, role: "admin" | "user") =>
+    state.run(async () => {
+      await chatApi.updateParticipantRole(room.id, userId, role);
+      await state.loadMembers();
+    }, "Could not change the role.");
 
   const handleLeaveGroup = async () => {
     if (!confirm("Leave this group?")) return;
-    await chatApi.leaveChatRoom(room.id, Number(currentUser.id));
-    onClose();
-    onUpdateRoom();
+    const left = await state.run(() => chatApi.leaveChatRoom(room.id, Number(currentUser.id)), "Could not leave the group.");
+    if (left) onLeft();
   };
-
-  const handleSearchUsers = async () => {
-    if (inviteUsername.trim().length < 2) return;
-    const results = await chatApi.searchUsers(inviteUsername);
-    const memberIds = members.map(m => Number(m.id));
-    setSearchResults(results.filter(u => !memberIds.includes(Number(u.id))));
-  };
-
-  const handleInviteUser = async (userId: number) => {
-    await chatApi.inviteUser(room.id, userId);
-    setSearchResults([]);
-    setInviteUsername("");
-    const fetchedRoom = await chatApi.getRoom(room.id.toString());
-    setMembers(fetchedRoom.participants?.map(p => ({ ...p.user, role: p.role })) || []);
-  };
-
-  if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 w-96 max-h-[80vh] overflow-y-auto">
-        {/* Header */}
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="text-xl font-bold">Group Settings</h2>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-700 text-2xl">×</button>
+    <div className={styles.backdrop}>
+      <div className={styles.dialog}>
+        <div className={styles.header}>
+          <h2 className={styles.title}>Group Settings</h2>
+          <button onClick={onClose} aria-label="Close" className={styles.closeBtn}>
+            <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
         </div>
-
-        {/* Rename */}
-        <div className="mb-6">
-          <label className="block text-sm font-medium mb-2">Group Name</label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              disabled={!isAdmin}
-              className="flex-1 px-3 py-2 border rounded-md disabled:bg-gray-100"
-            />
-            {isAdmin && (
-              <button onClick={handleSaveName} className="px-4 py-2 bg-blue-500 text-white rounded-md">
-                Save
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Invite (Admin only) */}
-        {isAdmin && (
-          <div className="mb-6">
-            <h3 className="font-semibold mb-2">Invite Member</h3>
-            <div className="flex gap-2 mb-2">
-              <input
-                type="text"
-                value={inviteUsername}
-                onChange={(e) => setInviteUsername(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && handleSearchUsers()}
-                placeholder="Search email or username..."
-                className="flex-1 px-3 py-2 border rounded-md"
-              />
-              <button onClick={handleSearchUsers} className="px-3 py-2 bg-gray-100 rounded-md">🔍</button>
-            </div>
-            {searchResults.length > 0 && (
-              <div className="border rounded-md max-h-32 overflow-y-auto">
-                {searchResults.map(user => (
-                  <div key={user.id} className="flex justify-between p-2 hover:bg-gray-50">
-                    <span>{user.username}</span>
-                    <button onClick={() => handleInviteUser(Number(user.id))} className="text-blue-500 text-sm">+ Add</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+        {state.error && <p role="alert" className={styles.alert}>{state.error}</p>}
+        <GroupRenameSection value={state.newName} isCreator={state.isCreator} onChange={state.setNewName} onSave={handleSaveName} />
+        {state.isAdmin && (
+          <GroupInviteSection roomId={room.id} members={state.members} run={state.run} onInvited={state.loadMembers} />
         )}
-
-        {/* Members */}
-        <div className="mb-6">
-          <h3 className="font-semibold mb-2">Members ({members.length})</h3>
-          <div className="space-y-2 max-h-48 overflow-y-auto">
-            {members.map((member) => (
-              <div key={member.id} className="flex items-center justify-between p-2 bg-gray-50 rounded">
-                <div className="flex items-center gap-2">
-                  <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
-                    {member.avatarUrl ? (
-                      <img src={member.avatarUrl} alt="" className="w-full h-full object-cover rounded-full" />
-                    ) : member.username?.[0] || '?'}
-                  </div>
-                  <span className="text-sm">{member.username}</span>
-                  {memberRoles[Number(member.id)] === 'admin' && (
-                    <span className="text-xs text-blue-500">Admin</span>
-                  )}
-                </div>
-                {isAdmin && Number(member.id) !== Number(currentUser.id) && (
-                  <div className="flex gap-2">
-                    <select
-                      value={memberRoles[Number(member.id)] || 'user'}
-                      onChange={(e) => handleUpdateRole(Number(member.id), e.target.value as 'admin' | 'user')}
-                      className="text-xs px-2 py-1 border rounded"
-                    >
-                      <option value="user">User</option>
-                      <option value="admin">Admin</option>
-                    </select>
-                    <button onClick={() => handleRemoveMember(Number(member.id))} className="text-red-500 text-sm">Remove</button>
-                  </div>
-                )}
-              </div>
+        <div className={styles.section}>
+          <h3 className={styles.sectionLabel}>Members ({state.members.length})</h3>
+          <div className={styles.memberList}>
+            {state.members.map((member) => (
+              <GroupMemberRow
+                key={member.id}
+                member={member}
+                role={state.memberRoles[Number(member.id)] || "user"}
+                canManage={state.isAdmin && Number(member.id) !== Number(currentUser.id)}
+                onUpdateRole={handleUpdateRole}
+                onRemove={handleRemoveMember}
+              />
             ))}
           </div>
         </div>
-
-        {/* Leave */}
-        <button onClick={handleLeaveGroup} className="w-full py-2 bg-red-500 text-white rounded-md">
-          Leave Group
-        </button>
+        <button onClick={handleLeaveGroup} className={styles.leaveBtn}>Leave Group</button>
       </div>
     </div>
   );

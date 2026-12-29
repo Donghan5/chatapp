@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { MessageService } from '../../src/messages/messages.service';
 import { Message } from '../../src/messages/entities/message.entity';
@@ -240,5 +240,56 @@ describe('Message delivery on a real database', () => {
         messageService.getMessagesAfter(outsider.id, room.id, 0, 100),
       ).rejects.toBeInstanceOf(ForbiddenException);
     });
+  });
+
+  it('searches without the search_vector trigger, by word form and by substring', async () => {
+    const [english, korean, percent] = await dataSource
+      .getRepository(Message)
+      .save(
+        ['deploying tonight', '내일 회의실에서 만나요', 'sale 50% off'].map(
+          (content) => ({ content, senderId: users[0].id, roomId: room.id }),
+        ),
+      );
+    const search = async (userId: number, query: string) =>
+      (await messageService.searchMessages(userId, query, room.id)).map(
+        (m) => m.id,
+      );
+
+    expect(await search(users[1].id, 'deployed')).toEqual([english.id]);
+    expect(await search(users[1].id, '회의')).toEqual([korean.id]);
+    // LIKE wildcards in the query are literal text.
+    expect(await search(users[1].id, '0%')).toEqual([percent.id]);
+    expect(await search(users[1].id, '__')).toEqual([]);
+    expect(await search(users[2].id, '회의')).toEqual([]);
+  });
+
+  it('keeps a deleted message deleted and out of search', async () => {
+    const [deleted, kept] = await dataSource.getRepository(Message).save([
+      { content: 'pineapple one', senderId: users[0].id, roomId: room.id },
+      { content: 'pineapple two', senderId: users[0].id, roomId: room.id },
+    ]);
+    await messageService.deleteMessage(users[0].id, deleted.id);
+
+    await messageService.markAsRead(room.id, [deleted.id, kept.id]);
+
+    const statusOf = async (id: number) =>
+      (await dataSource.getRepository(Message).findOneByOrFail({ id })).status;
+    expect(await statusOf(deleted.id)).toBe('deleted');
+    expect(await statusOf(kept.id)).toBe('read');
+    const found = await messageService.searchMessages(users[1].id, 'pineapple');
+    expect(found.map((m) => m.id)).toEqual([kept.id]);
+    await expect(
+      messageService.editMessage(users[0].id, deleted.id, 'edited'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    await expect(
+      messageService.addReaction(users[1].id, deleted.id, '👍'),
+    ).rejects.toBeInstanceOf(NotFoundException);
+    const unpublished = await messageService.findUnpublishedMessages(
+      60_000,
+      0,
+      100,
+    );
+    expect(unpublished.map((m) => m.id)).toContain(kept.id);
+    expect(unpublished.map((m) => m.id)).not.toContain(deleted.id);
   });
 });

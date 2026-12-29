@@ -15,3 +15,9 @@ export const initSocketAuth = () => {
         socket.auth = { token };
     }
 };
+
+// The server ties a socket to the user it connected as, so it must not outlive the session.
+export const closeSocketSession = () => {
+    socket.disconnect();
+    socket.auth = {};
+};

@@ -1,0 +1,24 @@
+.composer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 62px;
+  padding: 10px 16px;
+  background-color: var(--surface-subtle);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.field {
+  flex: 1;
+}
+
+.input {
+  border-radius: var(--radius-md);
+  border-color: var(--border-hairline);
+  background-color: var(--surface-app);
+}
+
+.send {
+  flex-shrink: 0;
+  padding: 9px 20px;
+}

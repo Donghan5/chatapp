@@ -1,6 +1,6 @@
 import { User } from "@chatapp/common-types";
 import { client } from "../../../lib/axios";
-import type { ChatRoom, Message, SendMessageRequest } from "../types";
+import type { ChatRoom, Message, Reaction, SendMessageRequest } from "../types";
 
 export const chatApi = {
     getRooms: async (): Promise<ChatRoom[]> => {
@@ -92,8 +92,11 @@ export const chatApi = {
         return response.data;
     },
 
-    addReaction: async (messageId: string, emoji: string): Promise<void> => {
-        await client.post(`/messages/${messageId}/reactions`, { emoji });
+    // Returns the added reaction, or null if the user's same reaction was removed
+    // (Nest sends a null result as an empty body).
+    toggleReaction: async (messageId: string, emoji: string): Promise<Reaction | null> => {
+        const response = await client.post<Reaction | "">(`/messages/${messageId}/reactions`, { emoji });
+        return response.data || null;
     },
 
     // Messages newer than afterMessageId, oldest first; used to catch up after a reconnect.

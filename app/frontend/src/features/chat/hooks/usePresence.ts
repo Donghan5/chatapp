@@ -1,45 +1,54 @@
-import { useEffect, useState } from "react"
-import { socket } from "../../../lib/socket"
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { socket } from "../../../lib/socket";
+
+export interface PresenceSocket {
+  connected: boolean;
+  on: (event: string, listener: (...args: any[]) => void) => unknown;
+  off: (event: string, listener: (...args: any[]) => void) => unknown;
+  emit: (event: string, payload: unknown, ack: (users: number[]) => void) => unknown;
+}
+
+export const applyUserStatus = (
+  prev: Set<number>,
+  userId: number,
+  status: "online" | "offline",
+): Set<number> => {
+  const next = new Set(prev);
+  if (status === "online") next.add(userId);
+  else next.delete(userId);
+  return next;
+};
+
+export const subscribePresence = (
+  targetSocket: PresenceSocket,
+  setOnlineUsers: Dispatch<SetStateAction<Set<number>>>,
+): (() => void) => {
+  const handleUserStatus = ({ userId, status }: { userId: number; status: "online" | "offline" }) => {
+    setOnlineUsers((prev) => applyUserStatus(prev, userId, status));
+  };
+
+  const requestOnlineUsers = () => {
+    targetSocket.emit("getOnlineUsers", null, (users: number[]) => setOnlineUsers(new Set(users)));
+  };
+
+  targetSocket.on("userStatus", handleUserStatus);
+  targetSocket.on("connect", requestOnlineUsers);
+  if (targetSocket.connected) requestOnlineUsers();
+
+  // Remove only these handlers so other hooks' connect listeners remain intact.
+  return () => {
+    targetSocket.off("userStatus", handleUserStatus);
+    targetSocket.off("connect", requestOnlineUsers);
+  };
+};
 
 export const usePresence = () => {
   const [onlineUsers, setOnlineUsers] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     if (!socket) return;
-
-    const  handleUserStatus = ({ userId, status }: { userId: number; status: 'online' | 'offline'; }) => {
-      setOnlineUsers((prev) => {
-        const newSet = new Set(prev);
-        if (status === 'online') {
-          newSet.add(userId);
-        } else {
-          newSet.delete(userId);
-        }
-        return newSet;
-      });
-    };
-
-    const handleInitialOnlineUsers = (users: number[]) => {
-      setOnlineUsers(new Set(users));
-    };
-
-    socket.on('userStatus', handleUserStatus);
-
-    socket.on('connect', () => {
-      socket.emit('getOnlineUsers', null, handleInitialOnlineUsers);
-    });
-
-    if (socket.connected) {
-      socket.emit('getOnlineUsers', null, handleInitialOnlineUsers);
-    }
-
-    return () => {
-      socket.off('userStatus', handleUserStatus);
-      socket.off('connect');
-      socket.off('getOnlineUsers');
-    };
+    return subscribePresence(socket, setOnlineUsers);
   }, []);
 
-  const isUserOnline = (userId: number) => onlineUsers.has(userId);
-  return { onlineUsers, isUserOnline };
+  return { onlineUsers, isUserOnline: (userId: number) => onlineUsers.has(userId) };
 };

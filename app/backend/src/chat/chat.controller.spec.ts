@@ -4,28 +4,43 @@ import { ChatGateway } from './chat.gateway';
 import { createBroadcastConsumerGroupId } from './chat-events';
 
 describe('ChatController (Kafka fan-out consumer)', () => {
-  const chatGateway = { broadcastMessage: jest.fn() };
+  const chatGateway = {
+    broadcastMessage: jest.fn(),
+    broadcastMessageChange: jest.fn(),
+  };
   const controller = new ChatController(chatGateway as unknown as ChatGateway);
 
   afterEach(() => jest.restoreAllMocks());
-  beforeEach(() => chatGateway.broadcastMessage.mockClear());
+  beforeEach(() => jest.clearAllMocks());
 
-  it('broadcasts a stored message to its room on this instance', () => {
+  it('broadcasts a stored message to its room on this instance', async () => {
     const message = { id: 100, roomId: 10, senderId: 1, content: 'hi' };
-    controller.handleMessageCreated(message);
+    await controller.handleMessageEvent(message);
     expect(chatGateway.broadcastMessage).toHaveBeenCalledWith(message);
   });
 
+  it('broadcasts a message change by id', async () => {
+    await controller.handleMessageEvent({
+      type: 'message.changed',
+      messageId: 100,
+      roomId: 10,
+    });
+    expect(chatGateway.broadcastMessageChange).toHaveBeenCalledWith(100);
+    expect(chatGateway.broadcastMessage).not.toHaveBeenCalled();
+  });
+
   it.each([
+    { type: 'message.changed', roomId: 10 },
     null,
     'text',
     { roomId: 10 },
     { id: 100 },
     { id: 100, roomId: '10' },
-  ])('ignores malformed event %p', (payload) => {
+  ])('ignores malformed event %p', async (payload) => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    controller.handleMessageCreated(payload);
+    await controller.handleMessageEvent(payload);
     expect(chatGateway.broadcastMessage).not.toHaveBeenCalled();
+    expect(chatGateway.broadcastMessageChange).not.toHaveBeenCalled();
   });
 });
 

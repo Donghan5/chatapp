@@ -1,60 +1,92 @@
-📊 Current Implementation Status
-✅ What's Already Implemented
-Category	Feature	Backend	Frontend
-Auth	JWT Authentication	✅	✅
-Auth	Local Login Strategy	✅	✅
-Users	Create/Find User	✅	✅
-Users	Profile (view/update)	✅	⚠️ (ProfileModal exists)
-Users	User Search	✅	⚠️ (used in CreateChatModal)
-Chat	WebSocket Connection	✅	✅
-Chat	Send/Receive Messages	✅	✅
-Chat	Join/Leave Room	✅	✅
-Chat	Room List	✅	✅
-Chat	Create Chat Room	✅	✅
-Friends	Send Friend Request	✅	✅
-Friends	Accept/Reject Request	✅	✅
-Friends	Get Friends List	✅	✅
-Friends	Remove Friend	✅	✅
-Infra	Kafka Integration	✅	-
-Infra	PostgreSQL	✅	-
-Infra	K8s Manifests	✅	-
-❌ Missing MVP Features
-Priority	Feature	Description
-🔴 High	Message Persistence Display	Messages aren't persisted/loaded when rejoining a room
-🔴 High	1:1 Chat Room Creation	No way to start DM from friends list
-🔴 High	Online/Offline Status	No real-time presence indicators
-🔴 High	Test Coverage	README mentions "Have to modify tests"
-🟡 Medium	Typing Indicators	Show when someone is typing
-🟡 Medium	Read Receipts	Message seen status (sent ✓, delivered ✓✓, read ✓✓ blue)
-🟡 Medium	Friends UI Panel	Dedicated UI for managing friend requests
-🟡 Medium	Notification System	In-app notifications for new messages/requests
-🟡 Medium	Group Chat Management	Add/remove members, rename group
-🟢 Low	Media Messages	Send images, files, voice messages
-🟢 Low	Message Reactions	Emoji reactions on messages
-🟢 Low	Message Search	Search through chat history
-🟢 Low	Message Edit/Delete	Edit or delete sent messages
-🗺️ Suggested Milestones
-Milestone 1: Core Chat Reliability (Est. 1-2 weeks)
- Load message history when joining a room (persist & fetch) OK
- Fix typo: PENGING → PENDING in friendsApi.ts:5 OK
- Fix/write unit tests for backend services
- Error handling improvements (network failures, reconnection)
-Milestone 2: Friends & DM Enhancement (Est. 1 week)
- Create DM directly from friends list
- Friend requests UI panel (received/sent tabs)
- User online/offline presence via WebSocket
-Milestone 3: Real-time UX (Est. 1-2 weeks)
- Typing indicators (isTyping websocket event)
- Read receipts (message status tracking)
- Push notifications / In-app notifications
- Unread message count badges
-Milestone 4: Group Chat Features (Est. 1 week)
- Add/Remove participants
- Rename group chat
- Leave group functionality
- Group admin roles
-Milestone 5: Rich Media & Polish (Est. 2 weeks)
- Image/File upload & sharing
- Message reactions (emoji)
- Message search
- Edit/Delete messages
+# 마일스톤
+
+기준일 2026-12-29 (최초 기준 2026-12-16 `8e7bb87`). 목표는 MVP를 프로덕션 수준으로 올리는 것이다.
+이전 MVP 기능 목록은 git 이력에 있다.
+
+항목은 코드 검토로 찾았고, 테스트로 재현한 것은 따로 표시한다. 리팩토링·UI 전환 단계는 `agy` 구현 + `Codex`/`Claude` 병렬 교차리뷰를 거쳤다.
+
+| 단계 | 목표 | 상태 |
+|---|---|---|
+| M0 | 긴급 결함 제거 | 구현 완료, 머지 전 (`fix/m0-critical-defects`) |
+| M1 | 보안 기본선 | 일부 완료 |
+| M2 | 데이터와 배포 기반 | 일부 완료 |
+| M3 | 제품 기능 완성 | 일부 완료 |
+| M4 | 운영과 확장 | 예정 |
+| M3.5 | 하네스·클린코드·디자인 시스템 (CSS Modules) | 완료 |
+
+## M0. 긴급 결함
+
+- [x] Postgres와 Kafka를 `replicas: 1`로 유지한다. 늘리면 Postgres는 한 볼륨을 공유해 데이터가 손상될 수 있고, Kafka는 같은 노드 ID의 별개 브로커가 된다.
+- [x] 로그아웃하거나 다른 계정으로 로그인하면 기존 소켓을 끊는다.
+- [x] 강퇴되거나 나간 사용자에게 실시간 이벤트를 보내지 않는다. 방으로 내보내기 직전에 멤버십을 확인한다. (재현함)
+- [x] 전역 `ValidationPipe`를 적용하고 프로필과 방의 수정 가능 필드를 제한한다. (재현함)
+- [x] 삭제된 메시지가 읽음 처리로 되살아나거나 검색, 수정되지 않게 한다. (재현함)
+- [x] 사실이 아닌 종단간 암호화 문구를 대시보드와 랜딩 페이지에서 지운다.
+- [x] 실제 DB에서 항상 실패하던 메시지 검색 쿼리를 고친다. (작업 중 발견, 재현함)
+
+**완료 기준:** 코드 결함마다 수정 전에 실패하는 회귀 테스트가 있고, 모두 통과한다.
+
+## M1. 보안 기본선
+
+- [ ] 친구 요청 상태 변경 권한을 고친다. `PENDING`과 `BLOCKED`는 당사자 확인 없이 누구나 설정할 수 있다 (`friends.service.ts`의 `updateStatus`).
+- [ ] 로그인, 가입, 메시지 전송에 속도 제한을 두고 메시지 길이를 제한한다.
+- [ ] 짧은 액세스 토큰과 회전식 리프레시 토큰(httpOnly 쿠키)으로 바꾼다.
+- [ ] 비밀번호 재설정과 이메일 인증을 추가한다.
+- [ ] CORS 허용 출처를 제한하고 helmet과 HTTPS를 적용한다.
+- [ ] 사용자 검색에서 이메일을 빼고 결과 수를 제한한다.
+- [x] 참가자 정보를 찍는 `console.log`를 제거한다 (`getMyChatRooms`). (`1130d26`)
+- [ ] 취약 의존성을 올리고(`npm audit --omit=dev` 25건) 오타 패키지 `axois`를 제거한다.
+
+**완료 기준:** high 이상 취약점이 0건이거나 예외 사유가 기록되어 있고, 권한 테스트가 CI에서 돈다.
+
+## M2. 데이터와 배포 기반
+
+- [ ] 초기 스키마 마이그레이션을 만들고 `synchronize: true`를 끈다. 기존 DB 적용은 사용자가 한다.
+- [ ] 메시지가 있는 방 삭제와 사용자 탈퇴가 외래 키에 막히지 않도록 삭제 정책을 정한다.
+- [ ] `(roomId, id)` 인덱스를 추가하고, 방 목록의 N+1 쿼리와 DM 중복 생성 경쟁을 해결한다.
+- [x] `.dockerignore`로 `.env`가 이미지에 들어가지 않게 하고, `npm ci`와 non-root(백엔드)를 적용한다.
+- [ ] 백엔드 이미지를 멀티스테이지로 줄인다.
+- [x] `make demo`로 격리된 데모를 띄우고 실제 채팅까지 확인한다.
+- [ ] `make deploy`, `make k8s-demo`를 실제 클러스터에서 검증한다. 스크립트는 작성했다.
+- [ ] 런타임에 쓰는 `bcrypt`, `kafkajs`, `@nestjs/microservices`, `passport-local`을 `dependencies`로 옮긴다.
+- [x] 시크릿, 이미지, DB 변수 이름을 배포 스크립트와 매니페스트에서 맞춘다.
+- [ ] liveness 프로브, 리소스 제한, graceful shutdown을 추가한다. (readiness는 적용)
+- [ ] `main` 브랜치를 보호하고 CI에 린트와 이미지 빌드를 넣는다.
+
+**완료 기준:** 빈 클러스터에 명령 하나로 배포되고, 빈 DB가 마이그레이션만으로 구성된다.
+
+## M3. 제품 기능 완성
+
+- [x] 검색, 수정, 삭제, 반응, 그룹 설정을 `DashboardPage`로 옮기고 라우팅되지 않는 `ChatPage`를 지운다.
+- [ ] 파일 첨부 화면을 만든다. (아래 파일 저장과 권한 확인이 먼저 필요)
+- [ ] 이전 메시지 불러오기의 `nextCursor`와 `hasMore` 오류를 고친다.
+- [ ] 재접속 커서를 방 구독 전에 읽어 메시지를 건너뛰지 않게 한다 (`roomSync.ts`).
+- [ ] 읽음 상태를 사용자별로 저장하고 안읽음 수에 반영한다. `messagesRead`에는 실제로 갱신된 메시지 ID만 담는다.
+- [x] 수정, 삭제, 반응을 실시간으로 반영한다.
+- [ ] 연결이 끊긴 동안의 수정과 삭제를 재접속 때 반영한다.
+- [ ] 열지 않은 방의 새 메시지도 받는다.
+- [ ] 파일을 객체 스토리지에 저장하고 권한을 확인해 내려준다.
+- [x] 모바일 레이아웃과 접근성을 개선한다. (`<768px` 단일 패널 전환·뒤로가기, WCAG AA 대비, `useId()` 라벨·모달 닫기 버튼)
+
+**완료 기준:** 가입 → DM → 첨부 → 재접속 흐름이 Playwright E2E로 통과한다.
+
+## M3.5. 하네스·클린코드·디자인 시스템 (2026-12-29)
+
+- [x] `agy` 구현 / `Codex`·`Claude` 읽기 전용 병렬 리뷰 하네스를 구축한다 (`agent-workflow.md`, `AGENTS.md`). (`0dd7b74`)
+- [x] 백엔드 클린코드 리팩토링: 40줄 초과 함수 분리, `getMyChatRooms` 유저 로깅 제거, 자명 주석 정리, 단위 테스트 보강 (17 suites / 208 tests). (`1130d26`)
+- [x] 프론트엔드 1단계 리팩토링: 핵심 훅(`useChat`, `useAuth`, `useFriends`, `usePresence`) 분리, `usePresence` `connect` 리스너 누수 수정, `AvatarUploadModal` `axios` 경계 분리 및 object URL 정리, 단위 테스트 보강 (10 files / 51 tests). (`b761057`)
+- [x] 프론트엔드 2단계 리팩토링: 80줄 초과 대형 컴포넌트 8개 책임 분리 (레포 전체 초과 함수·컴포넌트 0건). (`dedd027`)
+- [x] 모던 WhatsApp Web 디자인 시스템(`DESIGN.md`, Light/Dark 시맨틱 CSS 변수 + Anti-AI-Slop 규칙) 수립 및 프론트엔드 29개 TSX 전체를 Tailwind CSS → CSS Modules(`*.module.css`)로 전환한다.
+- [x] 기존 Tailwind 의존성(`tailwindcss`, `@tailwindcss/postcss`, `autoprefixer`, `postcss`)과 레거시 설정(`tailwind.config.ts`, `postcss.config.js`)을 제거한다.
+
+**완료 기준:** `npm run typecheck`, `npm run build`, `npm test` 통과, TSX 내 Tailwind 클래스·원시 hex·외부 핫링크 이미지 0건.
+
+## M4. 운영과 확장
+
+- [ ] 구조화 로그, 요청 ID, 메트릭(ack 지연, 미발행 메시지 수, 소켓 수), 오류 추적과 알림을 갖춘다.
+- [ ] 온라인 상태를 Redis로 옮기고 여러 탭을 구분한다.
+- [ ] Postgres, Kafka, Redis를 관리형 서비스나 오퍼레이터로 이중화하고 백업 복구를 연습한다.
+- [ ] 부하 테스트로 목표 수치를 정한다. 방송마다 하는 멤버십 조회의 비용도 여기서 잰다.
+- [ ] README, 설계 기록, 장애 대응 문서를 정리한다.
+
+**완료 기준:** 파드 하나를 종료해도 저장된 메시지가 유실되지 않고, 백업 복구에 성공한 기록이 있다.

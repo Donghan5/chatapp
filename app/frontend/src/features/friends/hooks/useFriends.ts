@@ -1,6 +1,51 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type Dispatch, type SetStateAction } from "react";
 import { friendsApi, FriendStatus, FriendRequest } from "../api/friendsApi";
 import { User } from "@chatapp/common-types";
+
+const runFriendAction = async (
+  action: () => Promise<void>,
+  errorMessage: string,
+  rethrow = false,
+) => {
+  try {
+    await action();
+  } catch (error) {
+    console.error(errorMessage, error);
+    if (rethrow) throw error;
+  }
+};
+
+const createFriendActions = (
+  reload: () => Promise<void>,
+  setReceivedRequests: Dispatch<SetStateAction<FriendRequest[]>>,
+  setSentRequests: Dispatch<SetStateAction<FriendRequest[]>>,
+) => ({
+  sendFriendRequest: (userId: number) =>
+    runFriendAction(async () => {
+      await friendsApi.sendRequest(userId);
+      await reload();
+    }, "Failed to send friend request", true),
+  acceptRequest: (requestId: number) =>
+    runFriendAction(async () => {
+      await friendsApi.respondToRequest(requestId, FriendStatus.ACCEPTED);
+      await reload();
+    }, "Failed to accept request"),
+  rejectRequest: (requestId: number) =>
+    runFriendAction(async () => {
+      await friendsApi.respondToRequest(requestId, FriendStatus.REJECTED);
+      setReceivedRequests((prev) => prev.filter((r) => r.id !== requestId));
+    }, "Failed to reject request"),
+  cancelRequest: (requestId: number) =>
+    runFriendAction(async () => {
+      await friendsApi.removeFriend(requestId);
+      setSentRequests((prev) => prev.filter((r) => r.id !== requestId));
+    }, "Failed to cancel request"),
+  deleteFriendship: (friendshipId: number) =>
+    runFriendAction(async () => {
+      await friendsApi.removeFriend(friendshipId);
+      await reload();
+    }, "Failed to remove friend"),
+});
 
 export const useFriends = () => {
   const [friends, setFriends] = useState<User[]>([]);
@@ -26,54 +71,8 @@ export const useFriends = () => {
     }
   }, []);
 
-  const sendFriendRequest = async (userId: number) => {
-    try {
-      await friendsApi.sendRequest(userId);
-      await loadFriendsData();
-    } catch (error) {
-      console.error("Failed to send friend request", error);
-      throw error;
-    }
-  };
-
-  const acceptRequest = async (requestId: number) => {
-    try {
-      await friendsApi.respondToRequest(requestId, FriendStatus.ACCEPTED);
-      await loadFriendsData(); // List refresh
-    } catch (error) {
-      console.error("Failed to accept request", error);
-    }
-  };
-
-  const rejectRequest = async (requestId: number) => {
-    try {
-      await friendsApi.respondToRequest(requestId, FriendStatus.REJECTED);
-      setReceivedRequests((prev) => prev.filter((r) => r.id !== requestId));
-    } catch (error) {
-      console.error("Failed to reject request", error);
-    }
-  };
-
-  const cancelRequest = async (requestId: number) => {
-    try {
-      await friendsApi.removeFriend(requestId);
-      setSentRequests((prev) => prev.filter((r) => r.id !== requestId));
-    } catch (error) {
-      console.error("Failed to cancel request", error);
-    }
-  };
-
-  const deleteFriendship = async (friendshipId: number) => {
-    try {
-      await friendsApi.removeFriend(friendshipId);
-      await loadFriendsData();
-    } catch (error) {
-      console.error("Failed to remove friend", error);
-    }
-  };
-
   useEffect(() => {
-    loadFriendsData();
+    void loadFriendsData();
   }, [loadFriendsData]);
 
   return {
@@ -81,11 +80,7 @@ export const useFriends = () => {
     receivedRequests,
     sentRequests,
     isLoading,
-    sendFriendRequest,
-    acceptRequest,
-    rejectRequest,
-    cancelRequest,
-    deleteFriendship,
     refreshFriends: loadFriendsData,
+    ...createFriendActions(loadFriendsData, setReceivedRequests, setSentRequests),
   };
 };

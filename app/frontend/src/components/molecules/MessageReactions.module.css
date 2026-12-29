@@ -1,0 +1,22 @@
+.list {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pill {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--surface-app);
+  color: var(--ink-primary);
+  font-size: 12px;
+  line-height: 16px;
+  box-shadow: var(--shadow-bubble);
+}
+
+.mine {
+  border-color: var(--accent);
+  background-color: var(--accent-subtle);
+}

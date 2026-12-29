@@ -1,233 +1,257 @@
 # Agent Workflow
 
-이 문서는 코딩 작업에서 Claude, Codex, Gemini의 역할과 리뷰 흐름을 정의한다.
-모든 에이전트는 이 문서를 우선 규칙으로 따른다.
+This document defines the implementation and cross-review harness for `chatapp` (TypeScript / NestJS / React monorepo) across **agy**, **Codex**, and **Claude**.
+All agents follow this document alongside the mandatory repository rules in `AGENTS.md` (especially §1 access restrictions, §5 verification commands, §6 clean code rules, and §7.2 definition of done).
 
 ---
 
-## 0. 실행 환경
+## 0. Execution Environment
 
-- Herdr가 관리하는 환경에서는 Herdr skill을 자동으로 사용한다.
-- 리뷰 요청은 사용자의 별도 지시 없이 2절 기준에 따라 시작한다.
-- 에이전트 간 통신은 Herdr CLI로만 한다. 다른 에이전트 CLI를 직접
-  subprocess로 띄우지 않는다.
-  (→ `.claude/settings.json`이 `codex`/`claude` 직접 실행을 deny)
+- **Herdr-managed environment (`HERDR_ENV=1`)**:
+  - Use the Herdr CLI/skill to communicate with the Codex and Claude panes.
+  - Do not spawn `codex` or `claude` directly as subprocesses when Herdr manages them.
+- **Standard environment (no Herdr)**:
+  - `agy` invokes `codex` and `claude` directly via non-interactive, read-only CLI commands (§7).
+- Reviews start automatically according to §2 without waiting for a separate user prompt.
+- Every reviewer request must carry the `AGENTS.md` §1 restrictions (read-only, no real `.env*` access, no direct DB access).
 
 ---
 
-## 1. 역할
+## 1. Roles
 
-| 에이전트 | 역할 | 보는 범위 |
+| Agent | Role | Scope |
 |---|---|---|
-| **Claude** | 구현 담당 + 최종 판단자 | 작업 전체 |
-| **Codex** | diff 정밀 리뷰어 | 이번 변경분(diff)만 |
-| **Gemini** | 레포 정합성 리뷰어 | 레포 전체 / 관련 모듈 전체 |
+| **agy** | Implementer + final decision maker | Full task, implementation, verification, fixes, final report |
+| **Codex** | Diff precision reviewer (read-only) | Working-tree diff and newly added files |
+| **Claude** | Repo consistency reviewer (read-only) | Whole repository / related modules alongside the change |
 
-- 프로젝트 파일을 수정하는 것은 **Claude뿐**이다. 리뷰어는 read-only로 동작한다.
-  (→ check 후보: 리뷰어 permission mode에서 Edit/Write deny)
-- 최종 반영 여부는 항상 **Claude가 판단**한다. 리뷰어의 지적은 권고이지 명령이 아니다.
-- 리뷰어끼리 의견이 충돌하면 Claude가 근거를 비교해 결정하고, 결정 이유를 한 줄로 남긴다.
+- **Only `agy` modifies project files.** Reviewers operate strictly in read-only mode and never edit files, run destructive commands, or commit changes.
+- **`agy` always makes the final call.** Reviewer findings are recommendations, not commands.
+- When Codex and Claude disagree, `agy` verifies both claims against the code and tests, decides, and records a one-line rationale in the final report.
 
 ---
 
-## 2. 리뷰어 호출 기준
+## 2. Reviewer Dispatch Rules
 
-| 상황 | 리뷰어 |
+| Situation | Reviewer(s) |
 |---|---|
-| 작은 수정, 버그 픽스, 리팩토링 | Codex |
-| 비즈니스 로직 변경, 성능 최적화 | Codex |
-| 테스트 보강 | Codex |
-| 새 모듈 추가, 구조/인터페이스 변경 | Gemini (필요 시 Codex 병행) |
-| 대규모 리팩토링 | Gemini + Codex 병렬 |
-| 긴 로그·트레이스·스펙 문서 분석 | Gemini |
-| 메모리·동시성·IPC·보안 관련 코드 | Codex + Gemini 병렬 |
-| DB 스키마 변경, 배포·인프라 변경 | Codex + Gemini 병렬 |
-| 머지 직전 / 평가(evaluation) 직전 | Codex + Gemini 병렬 |
+| Small fix, bug fix, local refactor | Codex |
+| Frontend UI / styling change | Claude (add Codex if logic/state also changed) |
+| Business logic change, performance optimization | Codex |
+| Test additions or test fixes | Codex |
+| Long logs, traces, or spec/requirement analysis | Claude |
+| New module, structural or interface/DTO/event change | Claude (add Codex if logic is non-trivial) |
+| Large refactor | Codex + Claude in parallel |
+| Auth, permissions, concurrency, Socket.IO/Kafka/Redis flows | Codex + Claude in parallel |
+| DB schema / TypeORM migration, Docker/k8s/CI/infra change | Codex + Claude in parallel |
+| Pre-merge / pre-PR / evaluation check | Codex + Claude in parallel |
 
-리뷰 없이 진행하는 경우:
-- 오타, 주석, 포맷 변경
-- 사소한 문서 수정
-- 코드를 바꾸지 않는 단순 조회·질문
-
----
-
-## 3. 기본 파이프라인
-
-```
-1. Claude: 작업과 기존 코드 파악 → 가장 단순한 올바른 해법으로 구현
-2. Claude: lint, 타입 체크, 관련 테스트 실행
-3. Codex: diff 리뷰 (버그 지적 시 재현 테스트 코드를 함께 제시)
-4. Claude: 재현 테스트 추가 → 근본 원인 수정 (테스트 통과까지)
-5. [구조 변경 / 머지 직전이면] Gemini: 레포 정합성 리뷰
-6. Claude: 반영 여부 판단 → lint, 타입 체크, 회귀 테스트 → 최종 정리(8절)
-```
-
-- 리뷰 → 수정 사이클은 **최대 2회**까지. 2회 후에도 남은 지적은 목록으로 남기고 사람에게 넘긴다.
-- 근본 원인을 고칠 수 없으면 우회하지 말고 멈춰서 보고한다.
-- 리뷰어를 호출할 수 없으면 그 사실을 최종 정리에 명시한다.
+Skip review for:
+- Typos, comments, formatting-only edits
+- Trivial documentation updates
+- Read-only exploration or Q&A with no code changes
 
 ---
 
-## 4. 리뷰 출력 형식 (Codex, Gemini 공통)
-
-모든 지적은 아래 형식으로 작성하고, severity 순으로 정렬한다.
+## 3. Pipeline
 
 ```
-- [severity] 파일:라인 — 문제 요약
-  근거: 재현 조건 (입력 또는 상태 → 잘못된 결과), 영향
-  제안: 수정 방향 (코드는 필요할 때만)
+0. [Large change or ambiguous scope] agy: confirm plan and scope with the user first
+1. agy: read AGENTS.md, inspect `git status --short`, implement the simplest correct solution
+2. agy: run relevant checks (build, unit tests, typecheck, scoped lint, integration tests if applicable)
+3. agy: collect the working-tree diff (`git diff` + new untracked files for this task) and dispatch reviewer(s) per §2
+4. Codex / Claude: review in read-only mode (in parallel when both are dispatched) and return §4 output
+5. agy: verify findings against code/tests → add reproduction tests if needed → fix root causes → re-run checks
+6. Repeat steps 3–5 if needed (max 2 cycles) → produce final report (§8)
 ```
 
-severity 기준:
-- `high` — 크래시, 메모리 누수/오염, 데이터 손실, 보안 문제, 요구사항 위반
-- `med` — 엣지 케이스 누락, 에러 처리 부족, 유지보수에 실질적 문제
-- `nit` — 사소한 개선점
-
-- 마지막 줄에 머지/제출해도 되는지(`safe to ship: yes/no`)를 밝힌다.
-- 이전 리뷰에서 나온 것과 같은 종류의 지적이면 `[check 후보]`를 붙이고,
-  그 문제를 막을 lint 규칙·컴파일러 플래그·CI 체크를 제안한다.
-
-**문제가 없으면 `No issues found.` 한 줄만 출력한다. 억지로 지적을 만들지 않는다.**
+- **Pre-implementation check**: For large changes, architectural shifts, or ambiguous requirements, align with the user before writing code. For clear, scoped tasks, proceed directly to step 1.
+- **Verification commands** (`AGENTS.md` §5.1):
+  - `npm run build` (restore unintended tracked `packages/common-types/tsconfig.tsbuildinfo` changes per `AGENTS.md` §1.3)
+  - `npm test` (or workspace-scoped `npm test -w backend` / `npm test -w frontend`)
+  - `npm run typecheck`
+  - `cd app/backend && npx eslint <changed files>` (check without `--fix`)
+  - `npm run test:integration -w backend` when DB/Kafka/Redis/migration flows change and Docker is available; otherwise record as unverified.
+- **Cycle limit**: At most **2 review → fix cycles**. Any unresolved items after 2 cycles are handed off to the user in the final report.
+- **Root-cause rule**: If a root cause cannot be fixed safely, stop and report instead of adding workarounds.
+- **Unavailable reviewer**: If a reviewer fails, times out, or is unavailable, retain the other reviewer's result and record the missing review as unverified in the final report.
+- **No unapproved commits**: Never run `git commit` or `git push` without explicit user approval. Reviews always run against the working-tree diff.
 
 ---
 
-## 5. Claude의 반영 규칙
+## 4. Review Output Format (Codex & Claude)
 
-| severity | 처리 |
+Sort all findings by severity (`high` → `med` → `nit`) using this exact structure:
+
+```markdown
+- [severity] path/to/file:line — concise summary of the issue
+  Evidence: reproduction condition (input or state → wrong result) and impact
+  Suggestion: fix direction (include code or a failing repro test only when helpful)
+```
+
+Severity levels:
+- `high` — crash, data loss, auth/permission bypass, security issue, broken contract, requirement violation, race condition
+- `med` — missing edge case, weak error handling, missing test for a changed path, real maintainability or consistency issue
+- `nit` — minor polish
+
+Additional rules:
+- End with `safe to ship: yes` or `safe to ship: no`.
+- If the same class of issue has appeared in a prior review, tag it `[check candidate]` and propose a lint rule, TypeScript compiler flag, or CI check to prevent it mechanically.
+- **If there are no issues, output only `No issues found.` followed by `safe to ship: yes`. Do not invent findings.**
+
+---
+
+## 5. agy's Resolution Rules
+
+| Severity | Action |
 |---|---|
-| `high` | 반드시 반영. 반영하지 않으면 명확한 반박 근거를 남긴다 |
-| `med` | Claude가 판단해 반영 또는 보류 (보류 시 이유 한 줄) |
-| `nit` | 자동 반영하지 않음. 최종 정리의 `nits` 목록으로만 남긴다 |
+| `high` | Must fix. If rejected, record a concrete technical rebuttal backed by code/tests. |
+| `med` | `agy` decides to fix or defer (if deferred, record a one-line reason). |
+| `nit` | Do not auto-fix; list under `Nits` in the final report. |
 
-- 두 리뷰어가 같은 문제를 지적하면 severity를 한 단계 올려서 취급한다.
-- `[check 후보]`가 두 번 나오면 이 문서에 문장을 추가하지 말고 체크를 만든다.
-
----
-
-## 6. 리뷰어 프롬프트
-
-### Codex (diff 리뷰어)
-
-```
-너는 diff 정밀 리뷰어다. 아래 diff만 검토한다. read-only로 동작한다.
-변경이 틀렸다고 가정하고 깨뜨릴 방법을 찾는다. 근거 없이 승인하지 않는다.
-
-찾을 것:
-- 로직 버그, off-by-one, 잘못된 조건문
-- 에러 처리 누락, 반환값 미확인
-- 메모리 누수, double free, use-after-free, fd 누수 (C)
-- 레이스 컨디션, 동기화 문제
-- 경계값/빈 입력/NULL 처리
-
-하지 말 것:
-- 스타일, 네이밍, 포맷 지적
-- diff 밖 코드에 대한 설계 제안
-- 근거 없는 추측성 지적
-- 파일 수정 (재현 테스트는 코드로 제시만 한다)
-
-버그를 지적할 때는 가능하면 그 버그를 재현하는 실패 테스트 코드를 함께 제시한다.
-출력은 agent-workflow.md 4절 형식을 따른다.
-문제가 없으면 "No issues found."만 출력한다.
-```
-
-### Gemini (레포 정합성 리뷰어)
-
-```
-너는 레포 정합성 리뷰어다. 레포 전체(또는 제공된 관련 모듈 전체)와 이번 변경을 함께 본다.
-read-only로 동작한다.
-
-찾을 것:
-- 기존 구조·컨벤션·인터페이스와의 불일치
-- 이미 존재하는 기능의 중복 구현
-- 변경으로 깨지는 호출부, 다른 모듈에 미치는 영향
-- 사용되지 않는 코드(dead code)의 발생
-- 불필요한 추상화의 도입
-- 과제/스펙 문서가 주어진 경우: 요구사항 누락, 금지된 함수·라이브러리 사용
-
-하지 말 것:
-- 라인 단위 버그 헌팅 (Codex 담당)
-- 스타일, 네이밍 nit
-- 요청 범위를 넘는 대규모 재설계 제안
-- 파일 수정
-
-출력은 agent-workflow.md 4절 형식을 따른다.
-문제가 없으면 "No issues found."만 출력한다.
-```
+- **Cross-reviewer agreement**: If both Codex and Claude flag the same issue, escalate its severity by one level (`nit` → `med`, `med` → `high`).
+- **Check promotion**: When a `[check candidate]` recurs twice, add or propose a mechanical check (ESLint rule, `tsconfig` option, or CI step) instead of adding more prose to docs.
 
 ---
 
-## 7. 리뷰어 호출 방법 및 권한
+## 6. Reviewer Prompts
 
-리뷰어는 **읽기 전용**으로 호출한다. 리뷰어가 파일을 수정하거나 명령을 실행하게 하지 않는다. 수정은 항상 Claude가 한다.
+Include the task criteria, `AGENTS.md` §7.2 DoD, verification results, and the working-tree diff (plus newly created file contents) in each request.
 
-### Claude Code 쪽 (`.claude/settings.json`)
+### Codex (Diff Precision Reviewer)
 
-리뷰어 CLI 실행 때마다 확인 창이 뜨지 않도록 허용 목록에 등록한다.
+```text
+You are the diff precision reviewer for the `chatapp` repository (TypeScript / NestJS / React).
+Review ONLY the provided diff and newly added files. Operate strictly in read-only mode.
+Assume the change has bugs and try to break it. Do not approve without evidence.
 
-```json
-{
-  "permissions": {
-    "allow": ["Bash(agy:*)", "Bash(codex:*)"]
-  }
-}
+Mandatory constraints (AGENTS.md §1):
+- Read-only: do NOT edit, create, or delete files, and do NOT run destructive commands or git commits.
+- Do NOT open, search, print, or source real `.env*` files (only `.env.example` is allowed).
+- Do NOT connect to any database or run TypeORM CLI commands.
+
+Look for:
+- Logic bugs, off-by-one errors, inverted conditions, broken pagination/cursor math
+- Missing error handling, swallowed exceptions, unhandled promise rejections
+- Race conditions, Socket.IO/Kafka/Redis ordering or retry/idempotency bugs
+- Missing runtime validation (e.g., undecorated Nest DTO fields dropped by ValidationPipe whitelist, unvalidated Socket.IO payloads)
+- Boundary values, empty/null/undefined inputs, missing unit or integration tests for changed success/failure paths
+
+Do NOT:
+- Nitpick formatting, style, or naming
+- Propose broad redesigns outside the diff
+- Raise speculative findings without concrete evidence
+- Modify any files (present repro tests as code snippets only)
+
+When reporting a bug, include a minimal failing reproduction test snippet if feasible.
+Follow agent-workflow.md §4 output format.
+If there are no issues, output only:
+No issues found.
+safe to ship: yes
 ```
 
-### Gemini (agy)
+### Claude (Repo Consistency Reviewer)
 
-- 호출은 non-interactive 모드로 한다:
+```text
+You are the repository consistency reviewer for the `chatapp` repository (TypeScript / NestJS / React).
+Inspect the change together with the rest of the repository and related modules. Operate strictly in read-only mode.
+
+Mandatory constraints (AGENTS.md §1):
+- Read-only: do NOT edit, create, or delete files, and do NOT run destructive commands or git commits.
+- Do NOT open, search, print, or source real `.env*` files (only `.env.example` is allowed).
+- Do NOT connect to any database or run TypeORM CLI commands.
+
+Look for:
+- Drift from existing architecture, conventions, AGENTS.md §6 clean code rules (including the 40-line function length guideline and minimal-comments rule), and `DESIGN.md` (for frontend UI changes: semantic tokens, Light/Dark variables, and anti-AI-slop bans)
+- Bypassing or duplicating shared policies (e.g., `ChatRoomService.assertRoomMember`, `JwtAuthGuard` / `WsJwtGuard`, `MessageService.persistMessage`, frontend `components/` vs `features/*/hooks` vs `features/*/api` boundaries)
+- Broken callers, contract mismatches across `@chatapp/common-types`, backend API/Socket.IO events, and frontend consumers
+- Dead code or unnecessary abstractions introduced by the change
+- Missing requirements, DoD gaps (AGENTS.md §7.2), or unintended tracked-file changes (e.g., `tsconfig.tsbuildinfo`)
+
+Do NOT:
+- Do line-by-line bug hunting that belongs to Codex
+- Nitpick style or formatting
+- Propose large redesigns outside the task scope
+- Modify any files
+
+Follow agent-workflow.md §4 output format.
+If there are no issues, output only:
+No issues found.
+safe to ship: yes
+```
+
+---
+
+## 7. Reviewer Invocation & Permissions
+
+Reviewers are always invoked in **read-only** mode with each CLI's **default model** (override only if the user explicitly requests a specific model).
+
+### Herdr Mode (`HERDR_ENV=1`)
+
+- Send the §6 prompt, diff summary/path, and verification output to the existing Codex and/or Claude panes via the Herdr CLI.
+- Ensure reviewer panes remain read-only and do not edit files.
+
+### Direct CLI Mode (Standard Environment)
+
+- **Codex** (reads prompt + diff from stdin, read-only sandbox, no persisted session):
+  ```bash
+  codex exec -s read-only --ephemeral - <<'EOF'
+  <§6 Codex prompt + task criteria + verification results + working-tree diff>
+  EOF
   ```
-  agy -p "<6절 Gemini 프롬프트 + 리뷰 대상>"
+- **Claude** (non-interactive print mode, strictly read-only built-in tools, no persisted session):
+  ```bash
+  claude -p --no-session-persistence --tools Read,Grep,Glob <<'EOF'
+  <§6 Claude prompt + task criteria + verification results + working-tree diff>
+  EOF
   ```
-- agy 자체 권한은 `/permissions` 패널에서 **읽기 계열 툴만 상시 허용**한다. 쓰기·명령 실행 권한은 열지 않는다.
-- `--dangerously-skip-permissions`는 기본으로 쓰지 않는다.
-  - `--sandbox`와 같이 써도 sandbox가 무력화된다는 보고가 있으므로, 둘을 함께 쓰면 안전하다고 가정하지 않는다.
-  - 꼭 써야 하면 격리된 환경(컨테이너, 일회용 작업 디렉토리)에서만 쓴다.
+- Never use `--dangerously-bypass-approvals-and-sandbox` or `--allow-dangerously-skip-permissions`.
 
 ---
 
-## 8. 최종 정리 (Claude)
+## 8. Final Report (agy)
 
-작업 완료 시 아래를 남긴다.
+Present this summary when the task is complete:
 
+```markdown
+## Change Summary
+- What changed and why (2–4 bullets)
+
+## Verification
+- Commands run and results (`npm run build`, `npm test`, `npm run typecheck`, eslint, integration tests)
+
+## Review Results
+- Reviewers run: Codex / Claude (or note if skipped / unverified)
+- Applied: [high/med findings fixed]
+- Deferred / Rejected: [finding — one-line rationale]
+- Nits: [list]
+- Unresolved (>2 cycles): [list, if any]
+
+## Unverified / Blocked
+- Checks not run and why (e.g., Docker unavailable, env var names only — never values)
 ```
-## 변경 요약
-- 무엇을 왜 바꿨는지 (2~4줄)
-
-## 검증
-- 실행한 lint / 타입 체크 / 테스트와 결과
-
-## 리뷰 결과
-- 반영: [high/med 항목]
-- 보류: [항목 — 이유]
-- nits: [목록]
-- 미해결 (2회 초과): [항목]
-```
 
 ---
 
-## 9. 코드 규칙: 문서보다 체크
+## 9. Code Quality: Checks Over Prose
 
-- 산문(주석, AGENTS.md, 문서)은 강제할 수 없으니 최소로 유지한다.
-- 반복되는 실수는 lint 규칙, 타입, 컴파일러 플래그, CI 체크로 바꿔 기계가 막게 한다.
-  - C: `-Wall -Wextra -Werror`, clang-tidy
-  - Python: ruff, basedpyright
-  - TypeScript: ESLint, `tsc --strict`
-- lint 에러 메시지에는 무엇이 금지이고 대신 무엇을 해야 하는지 쓴다.
-- 새 코드에 주석을 달지 않는다. 예외는 코드로 표현할 수 없는 "왜"뿐이다
-  (외부 제약, 불변식, 보안·동시성 주의점).
-- 우회 코드와 그걸 정당화하는 주석을 쓰지 않는다
-  (TODO/HACK, 레이스를 가리는 sleep, 경고 억제 pragma, `type: ignore`,
-  `eslint-disable`, `noqa`). 근본 원인을 고치거나, 멈춰서 보고한다.
+- Keep prose rules minimal; prefer mechanical enforcement.
+- Turn recurring review findings into automated checks:
+  - TypeScript strictness and `npm run typecheck`
+  - ESLint rules with actionable messages (what is disallowed and what to use instead)
+  - Unit tests (`npm test`) and Testcontainers integration tests (`npm run test:integration -w backend`)
+  - GitHub Actions CI checks (`.github/workflows/main.yml`)
+- Default to no comments in new code; rely on clear naming and structure instead. Add a brief comment only when a non-obvious "why" (external constraint, invariant, or concurrency/security gotcha) cannot be expressed in code.
+- Do not add workaround code or suppression comments (`TODO`/`HACK`, `sleep` to hide races, `eslint-disable`, `@ts-ignore`, `@ts-expect-error` without justification). Fix the root cause or stop and report.
 
 ---
 
-## 10. 제약
+## 10. Hard Constraints
 
-- 같은 파일을 여러 에이전트가 동시에 수정하지 않는다.
-- .env 파일을 읽지 않는다. (→ `.claude/settings.json` deny)
-- DB에 직접 접근하거나 수정하지 않는다.
-  (→ `.claude/settings.json`이 DB CLI와 Supabase 쓰기를 deny)
-- 리뷰를 다른 에이전트에게 다시 위임하지 않는다.
-- 불필요한 추상화를 넣지 않는다.
-- 사용자 승인 없이 commit/push하지 않는다.
-  (→ `.claude/settings.json`이 commit/push 전에 확인)
+- **Single writer**: Only `agy` edits files; multiple agents never edit the same file concurrently.
+- **No real `.env*` access**: Never open, search, print, or source real `.env*` files (`AGENTS.md` §1.2).
+- **No direct DB access**: Never connect to any DB or run TypeORM CLI (`AGENTS.md` §1.1).
+- **No review re-delegation**: Reviewers do not delegate reviews to other agents.
+- **No speculative abstractions**: Abstract only when real duplication or a shared policy exists.
+- **Preserve user changes**: Run `git status --short` before starting; never revert unrelated edits or commit unintended tracked-file changes (such as `packages/common-types/tsconfig.tsbuildinfo`).
+- **Explicit approval for git write ops**: Never commit, push, or open a PR without the user's explicit approval.

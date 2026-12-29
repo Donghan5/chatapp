@@ -4,8 +4,9 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { Message } from '../../src/messages/entities/message.entity';
 import { ChatRoom } from '../../src/chat-rooms/entities/chat-room.entity';
+import { RoomParticipant } from '../../src/chat-rooms/entities/room-participant.entity';
 import { User } from '../../src/users/entities/user.entity';
-import { MessageEventPublisher } from '../../src/chat/message-event.publisher';
+import { MessageEventPublisher } from '../../src/messages/message-event.publisher';
 import {
   ChatTestInstance,
   startChatInstance,
@@ -243,5 +244,137 @@ describe('Chat flow across two instances (Postgres + Kafka + Redis)', () => {
       .get(`/api/messages?roomId=${room.id}&after=${before.message.id}`)
       .set('Authorization', `Bearer ${tokenFor(users[2])}`)
       .expect(403);
+  });
+
+  it('stops live delivery to a member removed over HTTP on another instance', async () => {
+    const participants = dataSource.getRepository(RoomParticipant);
+    await participants.update(
+      { userId: users[0].id, roomId: room.id },
+      { role: 'admin' },
+    );
+    await participants.save({
+      userId: users[2].id,
+      roomId: room.id,
+      role: 'user',
+    });
+    const sender = await connect(instanceA, users[0]);
+    const member = await connect(instanceB, users[1]);
+    const removed = await connect(instanceB, users[2]);
+    for (const socket of [sender, member, removed]) {
+      await socket.timeout(5000).emitWithAck('joinRoom', room.id);
+    }
+    const memberInbox = received(member);
+    const removedInbox = received(removed);
+    const send = (content: string) =>
+      sender.timeout(5000).emitWithAck('sendMessage', {
+        roomId: room.id,
+        content,
+        clientMessageId: nextKey(),
+      });
+
+    const before = await send('before removal');
+    await waitFor(
+      () => removedInbox.some((m) => m.id === before.message.id),
+      { label: 'delivery before removal' },
+    );
+    await request(instanceA.app.getHttpServer())
+      .delete(`/api/chat-rooms/${room.id}/participants/${users[2].id}`)
+      .set('Authorization', `Bearer ${tokenFor(users[0])}`)
+      .expect(200);
+    const after = await send('after removal');
+    await waitFor(() => memberInbox.some((m) => m.id === after.message.id), {
+      label: 'delivery to the remaining member',
+    });
+
+    // Anything emitted to this socket earlier arrives before this ack.
+    await removed.timeout(5000).emitWithAck('joinRoom', room.id);
+    expect(removedInbox.some((m) => m.id === after.message.id)).toBe(false);
+  });
+
+  it('delivers edits, reactions and deletions live to the other instance', async () => {
+    const sender = await connect(instanceA, users[0]);
+    const recipient = await connect(instanceB, users[1]);
+    await sender.timeout(5000).emitWithAck('joinRoom', room.id);
+    await recipient.timeout(5000).emitWithAck('joinRoom', room.id);
+    const changes: Record<string, any>[] = [];
+    recipient.on('messageUpdated', (change) => changes.push(change));
+    const { message } = await sender.timeout(5000).emitWithAck('sendMessage', {
+      roomId: room.id,
+      content: 'draft',
+      clientMessageId: nextKey(),
+    });
+    const as = (user: User) => ({ Authorization: `Bearer ${tokenFor(user)}` });
+    const server = instanceA.app.getHttpServer();
+    const changeWhere = (match: (change: Record<string, any>) => boolean) =>
+      waitFor(() => changes.find((c) => c.id === message.id && match(c)), {
+        label: 'messageUpdated',
+      });
+
+    await request(server)
+      .patch(`/api/messages/${message.id}`)
+      .set(as(users[0]))
+      .send({ content: 'final' })
+      .expect(200);
+    await changeWhere((c) => c.content === 'final' && !c.deleted);
+
+    await request(server)
+      .post(`/api/messages/${message.id}/reactions`)
+      .set(as(users[1]))
+      .send({ emoji: '👍' })
+      .expect(201);
+    const reacted = await changeWhere((c) => c.reactions.length === 1);
+    expect(reacted.reactions[0]).toMatchObject({
+      emoji: '👍',
+      userId: users[1].id,
+    });
+    const history = await request(server)
+      .get(`/api/messages?roomId=${room.id}`)
+      .set(as(users[0]))
+      .expect(200);
+    expect(
+      history.body.data.find((m: Message) => m.id === message.id).reactions,
+    ).toHaveLength(1);
+
+    await request(server)
+      .delete(`/api/messages/${message.id}`)
+      .set(as(users[0]))
+      .expect(200);
+    const deleted = await changeWhere((c) => c.deleted);
+    expect(deleted.content).toBe('');
+  });
+
+  it('ignores account and room-type columns in update requests', async () => {
+    const dm = await dataSource.getRepository(ChatRoom).save({
+      name: '',
+      isGroupChat: false,
+      createdBy: { id: users[0].id },
+      description: '',
+    });
+    const patch = (path: string, body: object) =>
+      request(instanceA.app.getHttpServer())
+        .patch(path)
+        .set('Authorization', `Bearer ${tokenFor(users[0])}`)
+        .send(body);
+
+    await patch('/api/users/profile', {
+      username: 'renamed',
+      email: 'hijacked@example.com',
+      passwordHash: 'hijacked',
+    }).expect(200);
+    await patch(`/api/chat-rooms/${dm.id}`, { isGroupChat: true }).expect(400);
+
+    const user = await dataSource.getRepository(User).findOneOrFail({
+      where: { id: users[0].id },
+      select: ['id', 'username', 'email', 'passwordHash'],
+    });
+    expect(user).toMatchObject({
+      username: 'renamed',
+      email: users[0].email,
+      passwordHash: users[0].passwordHash,
+    });
+    const room = await dataSource
+      .getRepository(ChatRoom)
+      .findOneByOrFail({ id: dm.id });
+    expect(room.isGroupChat).toBe(false);
   });
 });

@@ -23,7 +23,8 @@ Where the README and the code disagree, this file follows **the code and the com
 - DB initialization, seeding, and migration checks happen **only inside a dedicated test DB that the test runner creates and destroys**. The integration suite (§5.3) is that setup. When it cannot run (e.g. no Docker), record DB-dependent checks as unverified.
 - Scripts that need the user's confirmation before you run them:
   - `start-dev-env.sh`: removes the `pg-chatapp`, `redis`, and `kafka` containers with `docker rm -f` and starts new ones. Any existing local DB is lost.
-  - `make clean`, `make k8s-deploy`, `make all`: delete or apply cluster resources.
+  - `make deploy`, `make restart`, `make undeploy`: change whatever cluster the current context points to.
+- `make demo` and `make k8s-demo` use their own throwaway databases with no `.env`. Agents may run them, and check them only through the app (`make demo-check`).
 
 ### 1.2 Never read real `.env` files
 
@@ -31,21 +32,20 @@ Where the README and the code disagree, this file follows **the code and the com
   - Always exclude them when searching the repo, e.g. `grep -r ... --exclude='.env*'` or `rg ... -g '!.env*'`.
   - `.env.example` may be read. Use only the variable names, and never copy its values into docs or logs.
 - **Do not run existing scripts that load a real `.env` into the shell.**
-  - `deploy.sh` runs `. .env` and calls `kubectl create secret --from-env-file=.env`.
-  - The `Makefile` targets `check-env`, `k8s-deploy`, and `all` assume `.env` exists.
+  - `make deploy` (also `deploy.sh`, `scripts/k8s-deploy.sh deploy`) reads four keys from `.env` into a cluster secret.
 - Some code paths load `.env` **implicitly** [code]:
   - `ConfigModule.forRoot()` in `app/backend/src/app.module.ts` loads `.env` from the current working directory by default. Running the backend server, or a test that imports `AppModule` (`test/app.e2e-spec.ts`), from a directory that holds a real `.env` pulls its values into the process.
   - `app/backend/src/data-source.ts` begins with `import 'dotenv/config'`. Do not run the TypeORM CLI against it.
   - Before running these entry points, make sure a real `.env` cannot be loaded (for example `ignoreEnvFile` in tests), and use only pre-injected environment variables or test values. If that is not possible, do not run them; record the check as unverified.
 - Get the variable names you need from `.env.example`, the config code, and the `k8s/` manifests (§4). When a setting is missing, record **only the variable name and the affected checks**. Never print values or the full environment (`env`, `printenv`).
-- Be careful with the backend Docker image. `app/backend/Dockerfile` copies the repo root with `COPY . .` and there is no `.dockerignore` [code], so a real `.env` at the root ends up inside the image. Talk to the user before building or deploying images.
+- `.dockerignore` keeps `.env` files and `k8s/secret.yaml` out of image builds. Do not weaken it. Talk to the user before pushing or deploying images.
 
 ### 1.3 Other working rules
 
 - Preserve the user's existing changes. Run `git status --short` before you start, and never revert changes you did not make.
 - Some builds modify tracked files. `npm run build -w @chatapp/common-types` changes the tracked `packages/common-types/tsconfig.tsbuildinfo` [ran]. Do not commit that change unless it is intended.
 - `npm run lint -w backend` runs `eslint --fix` and modifies files. To check without modifying, use `cd app/backend && npx eslint "src/**/*.ts"`.
-- Commit, push, or open PRs only when the task asks for it. The exception is the local commits in steps 2 and 4 of the implementation and cross-review workflow (§8), which is part of that workflow.
+- Commit, push, or open PRs only when the user explicitly asks for or approves it.
 
 ---
 
@@ -56,7 +56,7 @@ Pass the **package name** to `-w`: `frontend`, `backend`, or `@chatapp/common-ty
 
 | Workspace | Package name | Actual entry point | Notes |
 |---|---|---|---|
-| Frontend `app/frontend` | `frontend` | `index.html` → `/main.tsx` → `App.tsx` | Entry files live at the workspace root, not in `src/`. React 19, Vite 5, Tailwind 4, react-router 7. Routes: `/`, `/login`, `/signup`, `/dashboard` |
+| Frontend `app/frontend` | `frontend` | `index.html` → `/main.tsx` → `App.tsx` | Entry files live at the workspace root, not in `src/`. React 19, Vite 5, CSS Modules, react-router 7. Routes: `/`, `/login`, `/signup`, `/dashboard` |
 | Backend `app/backend` | `backend` | `src/main.ts` → `src/app.module.ts` | NestJS 11. Global prefix `api`. Listens on `PORT` (default 3000). The Kafka microservice is attached to the same process. Build output is `dist/main.js` |
 | Shared types `packages/common-types` | `@chatapp/common-types` | `src/index.ts` (`src/user.ts`) | `User` type. The frontend references the source directly through tsconfig `paths` |
 
@@ -70,19 +70,21 @@ Backend modules (`app/backend/src/`)
 | `users/` | Profile, search, avatar, settings, account deletion |
 | `friends/` | Friend requests, accept/reject, list, remove |
 | `chat-rooms/` | Room create/read/update/delete, join/leave, invite, kick, role change. Entities `ChatRoom`, `RoomParticipant` |
-| `messages/` | Persistence with idempotency (`persistMessage`), history (cursor pagination) and reconnect catch-up (`after`), outbox queries, search (full-text migration), edit/delete, reactions, file upload |
-| `chat/` | Socket.IO gateway (`chat.gateway.ts`), Kafka publisher and outbox relay (`message-event.publisher.ts`), Kafka consumer (`chat.controller.ts`), topic and consumer group (`chat-events.ts`), Redis sessions (`chat.service.ts`) |
+| `messages/` | Persistence with idempotency (`persistMessage`), history (cursor pagination) and reconnect catch-up (`after`), outbox queries, Kafka publisher and outbox relay (`message-event.publisher.ts`), search, edit/delete, reactions, file upload |
+| `chat/` | Socket.IO gateway (`chat.gateway.ts`), Kafka consumer (`chat.controller.ts`), topic and consumer group (`chat-events.ts`), Redis sessions (`chat.service.ts`) |
 | `migrations/` | `1769880836523-AddMessageSerachVector.ts`, `1796256000000-AddMessageDeliveryColumns.ts` (`client_message_id`, `published_at`) |
 
 Infrastructure files
 
 | File | Contents |
 |---|---|
-| `app/backend/Dockerfile` | `node:20-alpine`, copies the whole root → `npm install` → `nest build` → `npm run start:prod` |
+| `app/backend/Dockerfile` | `node:20-alpine`, `npm ci` → `nest build` → `node dist/main` as user `node`. Dev dependencies stay because runtime packages are listed there |
 | `app/frontend/Dockerfile` | Build stage + `nginx:alpine`. `nginx.conf` proxies `/api/` and `/socket.io/` to `backend-service:3000` |
 | `k8s/*.yaml` | backend, frontend (LoadBalancer :80), postgres (1Gi PVC), kafka (single-node KRaft), redis (replicas 3), configmap `app-config` |
-| `Makefile` | `build`, `k8s-deploy`, `all`, `clean`, `restart-backend` |
-| `deploy.sh` | Loads `.env`, builds images, creates a secret, deploys. **Do not run** (§1.2) |
+| `Makefile` | `make` lists targets: demo, Kubernetes, development |
+| `demo/` | `compose.yaml` (standalone demo stack) and `check.mjs` (end-to-end check run inside the backend image) |
+| `scripts/` | `k8s-deploy.sh` (images, secret, infra, Kafka topic, rollout, check) and `docker-config.sh` (bypasses a missing Docker credential helper) |
+| `deploy.sh` | Alias for `make deploy`. **Do not run** (§1.2) |
 | `start-dev-env.sh` | Local Postgres 15, Redis, and Kafka containers plus topic creation. **Needs user confirmation** (§1.1) |
 | `local_build/` | Stale scripts. `run_backend.sh` runs a nonexistent `dist/index.js` |
 | `.github/workflows/main.yml` | `npm ci` → build → `npm test` → typecheck on Node 20, plus a Testcontainers integration job (§5.1) |
@@ -105,8 +107,9 @@ Infrastructure files
 
 ### 3.2 Chat rooms and membership [code]
 
-- One membership policy: `ChatRoomService.isRoomMember` / `assertRoomMember`. It is applied to `GET /api/chat-rooms/:id`, `POST /api/chat-rooms/:id/invite` (inviter), `GET /api/messages`, message create/upload/reactions, and the socket events `joinRoom`, `sendMessage`, `typing`, `markAsRead` (the gateway wraps it as a `WsException`).
-- Only the creator can delete or update a room. Only admins can kick members or change roles (`ForbiddenException`).
+- One membership policy: `ChatRoomService.isRoomMember` / `assertRoomMember`. It is applied to `GET /api/chat-rooms/:id`, `POST /api/chat-rooms/:id/invite` (inviter), `GET /api/messages`, message create/upload/edit/delete/reactions, and the socket events `joinRoom`, `sendMessage`, `typing`, `markAsRead` (the gateway wraps it as a `WsException`).
+- Every emit to a room goes through `ChatGateway.emitToRoomMembers`, which first removes sockets whose user is no longer a member. HTTP leave/kick does not touch sockets itself. If the membership query fails, nothing is sent.
+- Only the creator can delete or update a room. `PATCH /api/chat-rooms/:id` accepts only `name` and `description`. Only admins can kick members or change roles (`ForbiddenException`).
 - `POST /api/chat-rooms/dm` exists (`findOrCreateDMRoom`).
 - `leaveRoom` (socket) does not check membership; it only leaves the Socket.IO room.
 
@@ -131,6 +134,13 @@ Consequences:
 - `messagesDelivered` is emitted on every `joinRoom` and the client marks every `sent` message in the room as delivered. `deliveredAt` is not persisted (`markAsDelivered` is never called).
 - `POST /api/messages` (HTTP create) and `POST /api/messages/upload` do not publish in the request path. Their rows keep `published_at` NULL, so the outbox relay publishes them about 5–15 s later and every instance broadcasts `newMessage` then. The frontend does not use HTTP create for chat.
 
+**Edits, deletions, and reactions** go over HTTP (`PATCH` / `DELETE /api/messages/:id`, `POST /api/messages/:id/reactions`). After saving, the controller publishes `{ type: 'message.changed', messageId, roomId }` on the same topic and key, not awaited. Each instance then reads the current row (`getMessageChange`) and emits `messageUpdated` (`{ id, roomId, content, deleted, reactions }`; content is empty when deleted).
+
+- Changes have no outbox. If the publish fails, or a client is disconnected at the time, that client keeps the old state until it opens the room again; reconnect catch-up only fetches newer messages.
+- The author's own screen is updated from the HTTP response, so it does not depend on Kafka.
+- Search computes `to_tsvector` from `content` and also matches substrings (needed for Korean). It does not use the `search_vector` column, whose trigger exists only where the migrations ran. No index backs it yet.
+- Uploads work over the API but the UI does not offer them: nothing serves `/uploads` (§5.2).
+
 ### 3.4 History loading and reconnect sync [code]
 
 - Room selection and reconnects both go through `syncRoom` (`features/chat/lib/roomSync.ts`): first `joinRoom` with ack, then fetch. Messages stored after the join ack normally arrive live, so the fetch covers what came before. Live delivery is best-effort (§3.3); anything it misses is picked up only by the next sync (reconnect or re-selecting the room).
@@ -139,13 +149,13 @@ Consequences:
   - If `joinRoom` fails, history is still loaded and the subscription is retried on the next reconnect.
 - Results are applied only while the same room view is current (`RoomView.seq`), so late responses never land in another room.
 - Redis is not used for history. `ChatService.saveMessage` / `getMessages` / `getSocketId` exist but nothing calls them.
-- `useChat` returns `hasMore: !nextCursor`, which is inverted [code; only `ChatPage.tsx` reads it].
+- `useChat` returns `hasMore: !nextCursor`, which is inverted, and `loadMoreMessages`; no component uses either.
 
 ### 3.5 Roles of Kafka, Redis, and PostgreSQL [code]
 
 | Component | Actual use | Caveats |
 |---|---|---|
-| Kafka | Topic `chat.message.create` carries stored messages for fan-out to every instance | Each process joins its own consumer group, `chat-broadcast-<hostname>-<random>` (`chat-events.ts`), so every instance receives every event; a new group starts at the latest offset. Restarts leave old groups behind in the broker. `start-dev-env.sh` creates the topic; the k8s manifest relies on broker auto-creation [unverified] |
+| Kafka | Topic `chat.message.create` carries stored messages and change notices for fan-out to every instance | Each process joins its own consumer group, `chat-broadcast-<hostname>-<random>` (`chat-events.ts`), so every instance receives every event; a new group starts at the latest offset. Restarts leave old groups behind in the broker. `start-dev-env.sh` creates the topic; the k8s manifest relies on broker auto-creation [unverified] |
 | Redis | On connect, `SET user:session:<userId> <socketId> EX 86400` (best-effort); on disconnect, `DEL` | Nothing reads it. Online presence lives in the gateway's in-memory `connectedUsers` Map. In k8s, 3 replicas with no replication config mean each instance holds different data |
 | PostgreSQL | Stores all entities; `messages.published_at` doubles as the outbox marker | `synchronize: true` in `app.module.ts` makes the app change the schema on startup. Migration `1796256000000-AddMessageDeliveryColumns.ts` adds `client_message_id`, `published_at`, and their indexes for databases managed by migrations; the user applies it (§1.1) |
 
@@ -154,9 +164,7 @@ Socket.IO events (namespace `/chat`)
 | Direction | Events |
 |---|---|
 | Client → server | `joinRoom` (roomId, ack `{ ok, roomId \| error }`), `leaveRoom`, `sendMessage` ({roomId, content, clientMessageId}, ack), `getOnlineUsers` (ack), `typing` ({roomId, isTyping}), `markAsRead` ({roomId, messageIds}) |
-| Server → client | `newMessage`, `userStatus`, `messagesDelivered`, `userTyping`, `messagesRead` |
-
-The frontend also subscribes to `messagesDeleted`, but no server code emits it.
+| Server → client | `newMessage`, `messageUpdated`, `userStatus`, `messagesDelivered`, `userTyping`, `messagesRead` |
 
 Messages reach sockets on other replicas through Kafka. Presence (`connectedUsers`, `userStatus`, `getOnlineUsers`) and `typing` / `messagesRead` relays are still per-process, so with 2 or more replicas they only cover users on the same pod.
 
@@ -186,24 +194,14 @@ Values are never recorded. The table is keyed on the names the code actually rea
 |---|---|---|---|
 | `PORT` | `main.ts` (default 3000) | missing (only `BACKEND_PORT`) | missing (configmap has only `BACKEND_PORT`) → runs on the default 3000 |
 | `DB_HOST`, `DB_PORT` | `app.module.ts`, `data-source.ts` | present | configmap |
-| `DB_USERNAME`, `DB_DATABASE` | `app.module.ts` | **missing** (only `DB_USER`, `DB_NAME`) | **missing** (postgres reads `DB_USER`, `DB_NAME` from the secret) → the app tries the defaults `chatapp_user` / `chatapp_db` |
+| `DB_USERNAME`, `DB_DATABASE` | `app.module.ts` | **missing** (only `DB_USER`, `DB_NAME`) | `backend-deployment.yaml`, from `DB_USER` / `DB_NAME` in the secret |
 | `DB_PASSWORD` | `app.module.ts`, `data-source.ts` | present | secret `app-secrets` |
 | `DB_USER`, `DB_NAME` | `data-source.ts`, postgres manifest | present | secret `app-secrets` |
 | `JWT_SECRET` | `auth.module.ts`, `jwt.strategy.ts` (throws at startup if missing), `ws-jwt-guard.ts`, `chat.gateway.ts` | **missing** (only `JWT_SECRET_KEY`) | secret [unverified] |
 | `KAFKA_BROKERS` | `main.ts`, `chat.module.ts` (default `localhost:9092`) | **missing** | configmap |
 | `REDIS_HOST`, `REDIS_PORT` | `chat.service.ts` (default `localhost:6379`) | **missing** | configmap |
 
-Secret names also disagree:
-
-- The manifests reference `app-secrets`.
-- The `Makefile` applies `k8s/secret.yaml`, which is git-ignored.
-- `deploy.sh` creates `backend-secret`.
-
-Image names disagree too:
-
-- The manifests use `backend-image:latest` and `frontend-image:latest`.
-- `deploy.sh` builds with the same names as the manifests.
-- The `Makefile` builds `backend:latest` and `frontend:latest`.
+In Kubernetes, `scripts/k8s-deploy.sh` creates `app-secrets` with `DB_USER`, `DB_PASSWORD`, `DB_NAME`, and `JWT_SECRET` (falling back to `JWT_SECRET_KEY`). `k8s/backend-deployment.yaml` maps the DB names to `DB_USERNAME` and `DB_DATABASE`. Manifests name `backend-image:latest` and `frontend-image:latest`; the script replaces them with tags based on the image id.
 
 ---
 
@@ -241,29 +239,28 @@ npm run start -w frontend                # vite, :5173
 - CI (`.github/workflows/main.yml`): `actions/*@v4`, `npm ci`, then a `build-and-test` job on Node 20 (build, `npm test`, `npm run typecheck`) and an `integration` job (`npm run test:integration -w backend`). Testcontainers requires Node >= 22.22 (its `engines` field), so the integration job needs Node 22; the committed workflow (`f4374f3`) still sets 20 there.
 - `npm run test:e2e -w backend` boots the whole `AppModule` without `ignoreEnvFile`, so it pulls in a real Postgres, Kafka, Redis, and a `.env` load. Do not run it; use the integration suite instead.
 
-### 5.2 Latest results (2026-12-12, branch `fix/local-signup`, with the working tree's uncommitted changes) [ran]
+### 5.2 Latest results (2026-12-25, branch `feat/dashboard-message-features`) [ran]
 
 | Command | Result |
 |---|---|
 | `npm run build` | Success (exit 0). Tracked `tsconfig.tsbuildinfo` changes were restored |
-| `npm test` | Backend jest 16 suites / 166 tests passed; frontend vitest 6 files / 32 tests passed |
+| `npm test` | Backend jest 17 suites / 200 tests passed; frontend vitest 8 files / 44 tests passed |
 | `npm run typecheck` | Success (exit 0) |
-| `npx eslint src/chat/chat.gateway.ts src/chat/chat.gateway.spec.ts` | 300 problems, mostly `prettier/prettier` on tab-indented files. Repo-wide lint was not rerun |
-| `npm run test:integration -w backend` | **Not run**: Docker is not available in this environment |
+| `make demo` | Images built; sign-up, DM, live delivery, and history passed through nginx |
+| `npx eslint "src/**/*.ts"` (before the M0 changes) | 1527 problems, 1379 auto-fixable; not run in CI |
+| `npm run test:integration -w backend` | 3 suites / 26 tests passed (Docker 29.10, empty `DOCKER_CONFIG`) |
 
 Not verified [unverified]
 
 - Starting the backend server and real HTTP / Socket.IO behavior outside the integration suite
-- Docker image builds
-  - The frontend Dockerfile runs `npm install` without copying the root `package.json`, so dependencies may not get installed.
-  - The backend Dockerfile has the `.env` inclusion risk from §1.2.
-- k8s deployment, including Kafka topic auto-creation
+- Deployment to a real cluster (`make deploy`, `make k8s-demo`): `kubectl` and `kind` were not installed; only the script logic was checked with stubs
 - Serving uploaded files: uploads are saved under `./uploads/...`, but no Nest static-serving setup was found
 
 ### 5.3 Test DB (integration suite) [code]
 
 - `app/backend/test/integration/` (`test/jest-integration.json`). `global-setup.ts` starts throwaway Postgres 15, Redis 7, and Kafka (KRaft) containers with Testcontainers, creates the `chat.message.create` topic, and passes connection details only through `IT_*` variables. `global-teardown.ts` destroys them.
 - `chat-app.ts` builds the app with `ConfigModule.forRoot({ ignoreEnvFile: true })` and test-only values. It does not import `data-source.ts`.
+- If Testcontainers fails with `docker-credential-desktop.exe ENOENT`, set `DOCKER_CONFIG` to an empty directory; only public images are pulled.
 - Suites: `migration.int-spec.ts` (migration up/down on a fresh schema), `message-delivery.int-spec.ts` (idempotency, outbox queries, catch-up), `chat-flow.int-spec.ts` (two app instances over Kafka: join ack, save + ack + cross-instance delivery, deduplicated retries, non-member rejection, outbox recovery, reconnect catch-up).
 - New DB-dependent checks belong here, never against an existing DB (§1.1).
 
@@ -280,6 +277,7 @@ Not verified [unverified]
 **Single responsibility**
 
 - Keep each function and module focused on one responsibility.
+- Keep regular functions within **40 lines**; when one exceeds that, split by responsibility rather than mechanically slicing lines. Test blocks (`describe`/`it`/`test`) are exempt, and React JSX components may run up to ~60–80 lines (extract hooks or subcomponents when logic grows).
 - NestJS controllers and gateways only parse input, extract the authenticated user, and send responses or events. Room permissions and persistence rules belong in the existing services (`ChatRoomService`, `MessageService`).
 - In React, split responsibilities like this:
   - UI: `components/`, `pages/`
@@ -295,7 +293,7 @@ Not verified [unverified]
 **Input validation and error handling**
 
 - Validate HTTP and Socket.IO input at runtime.
-  - There is currently no global `ValidationPipe`, so the class-validator DTOs are not actually enforced.
+  - HTTP: `main.ts` installs the global pipe from `src/common/validation.ts` (`whitelist: true`, no transform). Properties without a class-validator decorator are dropped, so decorate every DTO field.
   - Socket payloads have type annotations only, with no validation.
 - After validation, use narrow types internally.
 - Handle failure conditions first (early return / throw) to reduce nesting.
@@ -307,12 +305,17 @@ Not verified [unverified]
 **Side effects and comments**
 
 - Side effects such as DB writes, Kafka publishes, and socket broadcasts must be visible in function names and call order, e.g. `persistMessage` → `broadcastMessage` → `ack`.
-- Comments explain design decisions and constraints, not what the code does.
+- Default to no comments in new code; express intent through clear naming and structure instead. Add a brief comment only when a non-obvious "why" (external constraint, invariant, or concurrency/security gotcha) cannot be expressed in code.
 
 **Change scope**
 
 - Limit changes to the code the task needs. Ship bulk formatting (`eslint --fix`) as a separate PR.
 - Preserve existing behavior, and test changed flows on both the success and failure paths.
+
+**Frontend UI and design system**
+
+- All frontend styling must follow `DESIGN.md` (Modern WhatsApp Web reference, CSS Modules `*.module.css` + semantic CSS custom properties in `app/frontend/src/styles/tokens.css`, Light + Dark variables, and the §6 Anti-AI-Slop bans).
+- Never introduce Tailwind utility classes, raw hex colors, off-palette hues, external hotlinked UI images, decorative blur blobs, or emoji UI icons in TSX/CSS modules.
 
 ---
 
@@ -364,20 +367,16 @@ The user applies all DB migrations and verifies deployments, per §1.
 
 ## 8. Implementation and cross-review
 
-**Claude Code** owns implementation, tests, fixes, commits, and the final report.
-**Codex** and **agy** review independently in read-only mode. Neither reviewer edits files or commits changes.
+Detailed rules, prompts, dispatch matrix, and CLI invocation commands live in `agent-workflow.md`.
 
-1. Claude Code reads this guide, records the base commit (`git rev-parse HEAD`) and working tree
-   (`git status --short`), and creates a work branch if on `main`. Nothing is pushed.
-2. Claude Code implements the change, runs the relevant tests, stages only its own changes by
-   explicit path (never `git add -A` or `git commit -a`), and commits them locally.
-3. Claude Code sends both reviewers the same `git diff <base>..HEAD`, task criteria, §7.2,
-   and test results. Include the §1 restrictions in each request. Disable write access and
-   explicitly prohibit reading real `.env` files or connecting directly to any database.
-   - **Codex** checks the diff for correctness, regressions, and missing tests.
-   - **agy** checks compatibility with related modules, shared interfaces, and repository conventions.
-   - If either review fails or times out, report that review as unverified and retain the other result.
-4. Claude Code verifies each finding against the code and tests, resolves disagreements with a
-   recorded reason, and commits confirmed fixes separately. Record why any finding was rejected.
-5. Claude Code reruns relevant tests and reports each reviewer's status, findings and decisions,
-   fix commits, test results, and any unverified checks.
+**agy** owns implementation, verification, fixes, final decisions, and the final report.
+**Codex** and **Claude** review independently in read-only mode. Neither reviewer edits files or commits changes.
+
+1. `agy` reads this guide and `agent-workflow.md`, checks `git status --short` to preserve existing user changes, and confirms scope with the user first when a task is large or ambiguous.
+2. `agy` implements the change and runs the relevant verification commands (§5.1). Do not commit or push without explicit user approval.
+3. Based on the dispatch rules in `agent-workflow.md` §2, `agy` sends the working-tree diff (plus any newly added files), task criteria, §7.2 DoD, and verification results to **Codex** and/or **Claude** — via Herdr CLI when `HERDR_ENV=1`, or via non-interactive read-only CLI (`codex exec -s read-only --ephemeral -`, `claude -p --no-session-persistence --tools Read,Grep,Glob`) otherwise. Every request includes the §1 restrictions (read-only, no real `.env*` access, no direct DB access).
+   - **Codex** checks the diff for logic bugs, regressions, edge cases, and missing tests.
+   - **Claude** checks compatibility with related modules, shared policies, conventions, and requirements.
+   - If either review fails or times out, record that review as unverified and retain the other result.
+4. `agy` verifies each finding against the code and tests, resolves disagreements with a recorded rationale, applies confirmed fixes, and re-runs relevant checks (at most 2 review → fix cycles; hand off remaining items to the user).
+5. `agy` presents the final report (`agent-workflow.md` §8) covering change summary, verification results, reviewer findings and decisions, and any unverified or blocked checks.

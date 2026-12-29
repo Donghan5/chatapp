@@ -1,0 +1,83 @@
+:root {
+  --font-sans: "Segoe UI", "Helvetica Neue", Helvetica, "Apple SD Gothic Neo", "Noto Sans KR", Arial, sans-serif;
+
+  --surface-app: #FFFFFF;
+  --surface-subtle: #F0F2F5;
+  --surface-hover: #F5F6F6;
+  --surface-active: #F0F2F5;
+  --surface-control-hover: #E2E6EA;
+  --surface-chat: #EFEAE2;
+  --surface-chat-dot: rgba(11, 20, 26, 0.045);
+  --surface-bubble-in: #FFFFFF;
+  --surface-bubble-out: #D9FDD3;
+  --surface-overlay: rgba(11, 20, 26, 0.5);
+  --surface-notice: #FFF5C4;
+
+  --ink-primary: #111B21;
+  --ink-secondary: #54656F;
+  --ink-muted: #667781;
+  --ink-bubble-out-meta: #54656F;
+
+  --border-hairline: #E9EDEF;
+  --border-strong: #D1D7DB;
+
+  --accent: #008069;
+  --accent-hover: #006B58;
+  --accent-subtle: #E7FCE3;
+  --accent-ink: #FFFFFF;
+
+  --read-tick: #53BDEB;
+
+  --danger: #EA0038;
+  --danger-hover: #C80030;
+  --danger-subtle: #FEF2F2;
+  --danger-border: #FECACA;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 9999px;
+
+  --shadow-bubble: 0 1px 0.5px rgba(11, 20, 26, 0.13);
+  --shadow-popover: 0 2px 8px rgba(11, 20, 26, 0.12);
+  --shadow-modal: 0 12px 32px rgba(11, 20, 26, 0.18);
+}
+
+:root[data-theme="dark"],
+.dark {
+  --surface-app: #111B21;
+  --surface-subtle: #202C33;
+  --surface-hover: #202C33;
+  --surface-active: #2A3942;
+  --surface-control-hover: #2A3942;
+  --surface-chat: #0B141A;
+  --surface-chat-dot: rgba(233, 237, 239, 0.04);
+  --surface-bubble-in: #202C33;
+  --surface-bubble-out: #005C4B;
+  --surface-overlay: rgba(11, 20, 26, 0.72);
+  --surface-notice: #182229;
+
+  --ink-primary: #E9EDEF;
+  --ink-secondary: #8696A0;
+  --ink-muted: #667781;
+  --ink-bubble-out-meta: #A8C9BF;
+
+  --border-hairline: #222E35;
+  --border-strong: #374248;
+
+  --accent: #00A884;
+  --accent-hover: #06CF9C;
+  --accent-subtle: #103529;
+  --accent-ink: #111B21;
+
+  --read-tick: #53BDEB;
+
+  --danger: #F15C6D;
+  --danger-hover: #E0485A;
+  --danger-subtle: #3B1A20;
+  --danger-border: #5C2830;
+
+  --shadow-bubble: 0 1px 0.5px rgba(0, 0, 0, 0.28);
+  --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.4);
+  --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.5);
+}

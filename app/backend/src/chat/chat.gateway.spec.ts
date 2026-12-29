@@ -8,7 +8,7 @@ import { ChatGateway } from './chat.gateway';
 import { ChatService } from './chat.service';
 import { MessageService } from '../messages/messages.service';
 import { ChatRoomService } from '../chat-rooms/chat-room.service';
-import { MessageEventPublisher } from './message-event.publisher';
+import { MessageEventPublisher } from '../messages/message-event.publisher';
 
 const MEMBER_ID = 1;
 const OUTSIDER_ID = 2;
@@ -17,7 +17,7 @@ const ROOM_ID = 10;
 describe('ChatGateway room membership', () => {
   let gateway: ChatGateway;
 
-  const messageService = { markAsRead: jest.fn(), persistMessage: jest.fn() };
+  const messageService = { markAsRead: jest.fn(), persistMessage: jest.fn(), getMessageChange: jest.fn() };
   const publisher = { publish: jest.fn().mockResolvedValue(true) };
   const chatService = { addUser: jest.fn(), removeUser: jest.fn() };
   const jwtService = { verify: jest.fn() };
@@ -27,8 +27,14 @@ describe('ChatGateway room membership', () => {
       async (userId: number, roomId: number) =>
         userId === MEMBER_ID && roomId === ROOM_ID,
     ),
+    filterRoomMembers: jest.fn(),
   };
   const roomEmitter = { emit: jest.fn() };
+  const fetchSockets = jest.fn();
+  const subscribed = (userId: number) => ({
+    data: { user: { sub: userId } },
+    leave: jest.fn(),
+  });
   const clientRoomEmitter = { emit: jest.fn() };
 
   const createClient = (userId?: number) =>
@@ -55,8 +61,14 @@ describe('ChatGateway room membership', () => {
     }).compile();
 
     gateway = module.get(ChatGateway);
+    fetchSockets.mockResolvedValue([]);
+    chatRoomService.filterRoomMembers.mockImplementation(
+      async (_roomId: number, userIds: number[]) =>
+        userIds.filter((id) => id === MEMBER_ID),
+    );
     gateway.server = {
       to: jest.fn(() => roomEmitter),
+      in: jest.fn(() => ({ fetchSockets })),
     } as unknown as ChatGateway['server'];
   });
 
@@ -83,6 +95,7 @@ describe('ChatGateway room membership', () => {
       gateway.server = {
         emit: jest.fn(),
         to: jest.fn(() => roomEmitter),
+        in: jest.fn(() => ({ fetchSockets })),
       } as unknown as ChatGateway['server'];
     });
 
@@ -376,6 +389,99 @@ describe('ChatGateway room membership', () => {
         retryable: true,
       });
       expect(publisher.publish).not.toHaveBeenCalled();
+      expect(roomEmitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('sockets of users who are no longer members', () => {
+    const message = { id: 100, roomId: ROOM_ID } as never;
+
+    it('are removed from the room before a message is broadcast', async () => {
+      const member = subscribed(MEMBER_ID);
+      const removed = subscribed(OUTSIDER_ID);
+      fetchSockets.mockResolvedValue([member, removed]);
+
+      await gateway.broadcastMessage(message);
+
+      expect(member.leave).not.toHaveBeenCalled();
+      expect(removed.leave).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+      expect(removed.leave.mock.invocationCallOrder[0]).toBeLessThan(
+        roomEmitter.emit.mock.invocationCallOrder[0],
+      );
+    });
+
+    it.each([
+      [
+        'typing',
+        () =>
+          gateway.handleTyping(createClient(MEMBER_ID), {
+            roomId: ROOM_ID,
+            isTyping: true,
+          }),
+      ],
+      [
+        'read receipts',
+        () =>
+          gateway.handleMarkAsRead(createClient(MEMBER_ID), {
+            roomId: ROOM_ID,
+            messageIds: [1],
+          }),
+      ],
+      [
+        'delivery receipts',
+        () => gateway.handleJoinRoom(createClient(MEMBER_ID), ROOM_ID),
+      ],
+    ])('are removed before %s are relayed', async (_name, act) => {
+      const removed = subscribed(OUTSIDER_ID);
+      fetchSockets.mockResolvedValue([removed]);
+      await act();
+      expect(removed.leave).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+    });
+
+    it('receive nothing when membership cannot be checked', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      fetchSockets.mockResolvedValue([subscribed(OUTSIDER_ID)]);
+      chatRoomService.filterRoomMembers.mockRejectedValue(new Error('db down'));
+
+      await expect(gateway.broadcastMessage(message)).resolves.toBeUndefined();
+
+      expect(roomEmitter.emit).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('broadcastMessageChange', () => {
+    const change = {
+      id: 100,
+      roomId: ROOM_ID,
+      content: 'edited',
+      deleted: false,
+      reactions: [],
+    };
+
+    it('sends the stored state to members only', async () => {
+      messageService.getMessageChange.mockResolvedValue(change);
+      const removed = subscribed(OUTSIDER_ID);
+      fetchSockets.mockResolvedValue([removed]);
+
+      await gateway.broadcastMessageChange(100);
+
+      expect(removed.leave).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+      expect(gateway.server.to).toHaveBeenCalledWith(`room-${ROOM_ID}`);
+      expect(roomEmitter.emit).toHaveBeenCalledWith('messageUpdated', change);
+    });
+
+    it('sends nothing when the message no longer exists', async () => {
+      messageService.getMessageChange.mockResolvedValue(null);
+      await gateway.broadcastMessageChange(100);
+      expect(roomEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('does not reject when the state cannot be read', async () => {
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      messageService.getMessageChange.mockRejectedValue(new Error('db down'));
+      await expect(
+        gateway.broadcastMessageChange(100),
+      ).resolves.toBeUndefined();
       expect(roomEmitter.emit).not.toHaveBeenCalled();
     });
   });

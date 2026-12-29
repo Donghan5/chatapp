@@ -22,4 +22,8 @@ export class UpdateSettingsDto {
 	@IsBoolean()
 	@IsOptional()
 	isPushEnabled?: boolean;
+
+	@IsBoolean()
+	@IsOptional()
+	isMarketingAgreed?: boolean;
 }

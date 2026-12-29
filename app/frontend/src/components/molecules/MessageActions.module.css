@@ -1,0 +1,42 @@
+.bar {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.action {
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  color: var(--ink-secondary);
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.action:hover {
+  color: var(--ink-primary);
+  background-color: var(--surface-subtle);
+}
+
+.picker {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px 4px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--surface-app);
+  box-shadow: var(--shadow-popover);
+}
+
+.emoji {
+  padding: 4px;
+  border-radius: var(--radius-pill);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.emoji:hover {
+  background-color: var(--surface-hover);
+}

@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException, NotFoundException, ConflictException } from "@nestjs/common";
+import { Injectable, InternalServerErrorException, NotFoundException, ConflictException, BadRequestException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
 import { Repository, Like } from "typeorm";
 import { matchesNormalizedEmail, normalizeEmail } from "./email";
@@ -52,15 +52,18 @@ export class UsersService {
 	}
 
 	async updateProfile(id: number, dto: UpdateProfileDto): Promise<void> {
-		await this.userRepository.update(id, dto);
+		// Named explicitly so credentials and email can never be written through a profile update.
+		const { username, statusMessage, avatarUrl } = dto;
+		const changes = { username, statusMessage, avatarUrl };
+		if (Object.values(changes).every((value) => value === undefined)) {
+			throw new BadRequestException('No profile fields to update');
+		}
+		await this.userRepository.update(id, changes);
 	}
 
 	async updateSettings(id: number, dto: UpdateSettingsDto): Promise<User> {
 		const user = await this.getMyProfile(id);
-
-		// Merge settings
 		user.settings = { ...user.settings, ...dto };
-
 		return await this.userRepository.save(user);
 	}
 

@@ -27,6 +27,16 @@ export interface PersistMessageResult {
   created: boolean;
 }
 
+// What clients need to refresh a message they already show. Delivery and read status are
+// left out: clients track them from other events and the stored value can lag behind.
+export interface MessageChange {
+  id: number;
+  roomId: number;
+  content: string;
+  deleted: boolean;
+  reactions: Pick<Reaction, 'id' | 'emoji' | 'userId'>[];
+}
+
 export function clampPageSize(limit: number | undefined, fallback = 20): number {
   if (limit === undefined || !Number.isInteger(limit) || limit <= 0) return fallback;
   return Math.min(limit, MAX_PAGE_SIZE);
@@ -106,6 +116,7 @@ export class MessageService {
       .createQueryBuilder('message')
       .leftJoinAndSelect('message.sender', 'sender')
       .where('message.publishedAt IS NULL')
+      .andWhere('message.status != :deletedStatus', { deletedStatus: MessageStatus.DELETED })
       .andWhere(
         "message.createdAt BETWEEN now() - (:lookbackMs * interval '1 millisecond') AND now() - (:graceMs * interval '1 millisecond')",
         { lookbackMs, graceMs },
@@ -150,6 +161,7 @@ export class MessageService {
     const query = this.messageRepository
       .createQueryBuilder('message')
       .leftJoinAndSelect('message.sender', 'sender')
+      .leftJoinAndSelect('message.reactions', 'reaction')
       .where('message.roomId = :roomId', { roomId })
       .andWhere('message.status != :deletedStatus', { deletedStatus: MessageStatus.DELETED })
       .orderBy('message.createdAt', 'DESC')
@@ -183,7 +195,7 @@ export class MessageService {
         id: MoreThan(afterMessageId),
         status: Not(MessageStatus.DELETED),
       },
-      relations: ['sender'],
+      relations: ['sender', 'reactions'],
       order: { id: 'ASC' },
       take: pageSize + 1,
     });
@@ -194,7 +206,7 @@ export class MessageService {
     };
   }
 
-  async deleteMessage(userId: number, messageId: number) {
+  async deleteMessage(userId: number, messageId: number): Promise<Message> {
     const message = await this.messageRepository.findOne({
       where: { id: messageId },
       relations: ['sender'],
@@ -208,8 +220,30 @@ export class MessageService {
       throw new UnauthorizedException('You can only delete your own message');
     }
 
+    await this.chatRoomService.assertRoomMember(userId, message.roomId);
+
     message.status = MessageStatus.DELETED;
-    await this.messageRepository.save(message);
+    return this.messageRepository.save(message);
+  }
+
+  // The content of a deleted message is never sent out.
+  async getMessageChange(messageId: number): Promise<MessageChange | null> {
+    const message = await this.messageRepository.findOne({
+      where: { id: messageId },
+      relations: ['reactions'],
+    });
+    if (!message) return null;
+
+    const deleted = message.status === MessageStatus.DELETED;
+    return {
+      id: message.id,
+      roomId: message.roomId,
+      content: deleted ? '' : message.content,
+      deleted,
+      reactions: deleted
+        ? []
+        : message.reactions.map(({ id, emoji, userId }) => ({ id, emoji, userId })),
+    };
   }
 
   async markAsDelivered(messageIds: number[]): Promise<void> {
@@ -220,23 +254,33 @@ export class MessageService {
   }
 
   // Scoped to the room so a member cannot change read state of messages in other rooms.
+  // Deleted messages are excluded: overwriting their status would bring them back.
   async markAsRead(roomId: number, messageIds: number[]): Promise<void> {
     if (messageIds.length === 0) return;
 
     await this.messageRepository.update(
-      { id: In(messageIds), roomId, status: Not(MessageStatus.READ) },
+      { id: In(messageIds), roomId, status: In([MessageStatus.SENT, MessageStatus.DELIVERED]) },
       { status: MessageStatus.READ, readAt: new Date() }
     );
   }
 
+  // Matches English word forms, or any substring: the 'english' parser does not split Korean
+  // words from their particles. Computed from content because search_vector is filled by a
+  // trigger that only exists where the migrations ran, not in a synchronized schema.
   async searchMessages(userId: number, query: string, roomId?: number): Promise<Message[]> {
     const qb = this.messageRepository.createQueryBuilder('msg')
       .innerJoin('msg.room', 'room')
       .innerJoin('room.participants', 'p', 'p.userId = :userId', { userId })
-      .where("msg.search_vector @@ plainto_tsquery('english', :query)", { query })
-      .orderBy("ts_rank(msg.search_vector, plainto_tsquery('english', :query))", 'DESC')
+      .where(
+        "(to_tsvector('english', msg.content) @@ plainto_tsquery('english', :query) OR msg.content ILIKE :pattern)",
+        { query, pattern: `%${escapeLikePattern(query)}%` },
+      )
+      .andWhere('msg.status != :deletedStatus', { deletedStatus: MessageStatus.DELETED })
+      .orderBy("ts_rank(to_tsvector('english', msg.content), plainto_tsquery('english', :query))", 'DESC')
       .addOrderBy('msg.createdAt', 'DESC')
-      .take(50);
+      // Not take(): with joins it cannot order by an expression. The participant join
+      // matches at most one row per message, so limit() counts messages.
+      .limit(50);
 
     if (roomId) {
       qb.andWhere('msg.roomId = :roomId', { roomId });
@@ -248,15 +292,17 @@ export class MessageService {
 
   async editMessage(userId: number, messageId: number, newContent: string): Promise<Message> {
       const message = await this.messageRepository.findOne({
-          where: { id: messageId, senderId: userId },
+          where: { id: messageId, senderId: userId, status: Not(MessageStatus.DELETED) },
       });
 
       if (!message) {
           throw new NotFoundException('Message not found or you are not the sender');
       }
 
+      // Changes are broadcast live, so someone who left must not reach the room this way.
+      await this.chatRoomService.assertRoomMember(userId, message.roomId);
+
       message.content = newContent;
-      // searchVector will be updated by the trigger
       return this.messageRepository.save(message);
   }
 
@@ -282,13 +328,14 @@ export class MessageService {
       return this.messageRepository.save(message);
   }
 
+  // reaction is null when the same emoji was already there and has been removed.
   async addReaction(
     userId: number, 
     messageId: number,
     emoji: string
-  ): Promise<Reaction | null> {
+  ): Promise<{ roomId: number; reaction: Reaction | null }> {
     const message = await this.messageRepository.findOne({
-      where: { id: messageId },
+      where: { id: messageId, status: Not(MessageStatus.DELETED) },
       select: ['id', 'roomId'],
     });
     if (!message) {
@@ -302,10 +349,13 @@ export class MessageService {
 
     if (existing) {
       await this.reactionRepository.delete(existing.id);
-      return null;
+      return { roomId: message.roomId, reaction: null };
     }
     const reaction = this.reactionRepository.create({ userId, messageId, emoji });
-    return this.reactionRepository.save(reaction);
+    return {
+      roomId: message.roomId,
+      reaction: await this.reactionRepository.save(reaction),
+    };
   }
 
   async getMessageReaction(messageId: number): Promise<Reaction[]> {
@@ -314,6 +364,10 @@ export class MessageService {
       relations: ['user'],
     });
   }
+}
+
+function escapeLikePattern(text: string): string {
+  return text.replace(/[\\%_]/g, '\\$&');
 }
 
 function isUniqueViolation(error: unknown): boolean {

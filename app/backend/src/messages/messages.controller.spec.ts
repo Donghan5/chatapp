@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { MessageController } from './messages.controller';
 import { MessageService } from './messages.service';
+import { MessageEventPublisher } from './message-event.publisher';
 import { Message } from './entities/message.entity';
 import { Reaction } from './entities/reaction.entity';
 import { ChatRoomService } from '../chat-rooms/chat-room.service';
@@ -43,6 +44,7 @@ describe('MessageController access control', () => {
     create: jest.fn((reaction) => reaction),
     save: jest.fn((reaction) => Promise.resolve(reaction)),
   };
+  const publisher = { publishChange: jest.fn().mockResolvedValue(undefined) };
   // Stands in for the shared policy; its own behavior is covered by the chat-room specs.
   const chatRoomService = {
     assertRoomMember: jest.fn(async (userId: number, roomId: number) => {
@@ -63,6 +65,7 @@ describe('MessageController access control', () => {
       providers: [
         ...jwtTestProviders,
         MessageService,
+        { provide: MessageEventPublisher, useValue: publisher },
         { provide: getRepositoryToken(Message), useValue: messageRepository },
         { provide: getRepositoryToken(Reaction), useValue: reactionRepository },
         { provide: ChatRoomService, useValue: chatRoomService },
@@ -213,7 +216,20 @@ describe('MessageController access control', () => {
         .send({ emoji: '👍' })
         .expect(403);
       expect(reactionRepository.save).not.toHaveBeenCalled();
+      expect(publisher.publishChange).not.toHaveBeenCalled();
     });
+
+    it.each([[undefined], [' '], [1], ['x'.repeat(33)]])(
+      'rejects emoji %p with 400',
+      async (emoji) => {
+        await request(server)
+          .post(`/api/messages/${MESSAGE_ID}/reactions`)
+          .set(auth(MEMBER_ID))
+          .send({ emoji })
+          .expect(400);
+        expect(reactionRepository.save).not.toHaveBeenCalled();
+      },
+    );
 
     it('saves reactions from members', async () => {
       await request(server)
@@ -226,6 +242,82 @@ describe('MessageController access control', () => {
         messageId: MESSAGE_ID,
         emoji: '👍',
       });
+      expect(publisher.publishChange).toHaveBeenCalledWith(MESSAGE_ID, ROOM_ID);
+    });
+  });
+
+  describe('editing and deleting', () => {
+    const own = () => ({
+      id: MESSAGE_ID,
+      roomId: ROOM_ID,
+      content: 'before',
+      sender: { id: MEMBER_ID },
+    });
+
+    it('announces an edit after saving it', async () => {
+      messageRepository.findOne.mockResolvedValue(own());
+      await request(server)
+        .patch(`/api/messages/${MESSAGE_ID}`)
+        .set(auth(MEMBER_ID))
+        .send({ content: ' after ' })
+        .expect(200);
+      expect(messageRepository.save).toHaveBeenCalledWith(
+        expect.objectContaining({ content: 'after' }),
+      );
+      expect(publisher.publishChange).toHaveBeenCalledWith(MESSAGE_ID, ROOM_ID);
+    });
+
+    it('announces a deletion without returning the message', async () => {
+      messageRepository.findOne.mockResolvedValue(own());
+      const response = await request(server)
+        .delete(`/api/messages/${MESSAGE_ID}`)
+        .set(auth(MEMBER_ID))
+        .expect(200);
+      expect(response.text).toBe('');
+      expect(publisher.publishChange).toHaveBeenCalledWith(MESSAGE_ID, ROOM_ID);
+    });
+
+    it.each(['patch', 'delete'] as const)(
+      'rejects %s by the sender after they left the room',
+      async (method) => {
+        messageRepository.findOne.mockResolvedValue({
+          ...own(),
+          sender: { id: OUTSIDER_ID },
+        });
+        await request(server)
+          [method](`/api/messages/${MESSAGE_ID}`)
+          .set(auth(OUTSIDER_ID))
+          .send({ content: 'after' })
+          .expect(403);
+        expect(messageRepository.save).not.toHaveBeenCalled();
+        expect(publisher.publishChange).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([[123], [' '], [undefined]])(
+      'rejects content %p with 400',
+      async (content) => {
+        await request(server)
+          .patch(`/api/messages/${MESSAGE_ID}`)
+          .set(auth(MEMBER_ID))
+          .send({ content })
+          .expect(400);
+      },
+    );
+
+    it('announces nothing when the change is rejected', async () => {
+      messageRepository.findOne.mockResolvedValue(null);
+      await request(server)
+        .patch(`/api/messages/${MESSAGE_ID}`)
+        .set(auth(MEMBER_ID))
+        .send({ content: 'after' })
+        .expect(404);
+      messageRepository.findOne.mockResolvedValue(own());
+      await request(server)
+        .delete(`/api/messages/${MESSAGE_ID}`)
+        .set(auth(OUTSIDER_ID))
+        .expect(401);
+      expect(publisher.publishChange).not.toHaveBeenCalled();
     });
   });
 

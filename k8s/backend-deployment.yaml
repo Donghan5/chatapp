@@ -23,3 +23,20 @@ spec:
                 name: app-config
             - secretRef:
                 name: app-secrets
+          env:
+            # The app reads other names than the ones Postgres and the secret use.
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: DB_USER
+            - name: DB_DATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: app-secrets
+                  key: DB_NAME
+          # The port opens only after Postgres and Kafka are connected.
+          readinessProbe:
+            tcpSocket:
+              port: 3000
+            periodSeconds: 3

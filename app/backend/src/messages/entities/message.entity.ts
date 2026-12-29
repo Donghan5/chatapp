@@ -76,7 +76,6 @@ export class Message {
   @Column({ type: 'timestamp', nullable: true })
   readAt: Date;
 
-  // File/image upload
   @Column({ nullable: true })
   fileUrl: string;
 

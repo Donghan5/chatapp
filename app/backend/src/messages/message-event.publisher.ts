@@ -7,9 +7,9 @@ import {
 } from '@nestjs/common';
 import { ClientKafka } from '@nestjs/microservices';
 import { lastValueFrom } from 'rxjs';
-import { MessageService } from '../messages/messages.service';
-import { Message } from '../messages/entities/message.entity';
-import { MESSAGE_CREATED_TOPIC } from './chat-events';
+import { MessageService } from './messages.service';
+import { Message } from './entities/message.entity';
+import { MESSAGE_CREATED_TOPIC, MessageChangedEvent } from '../chat/chat-events';
 
 const RELAY_INTERVAL_MS = 10_000;
 // Give the send path time to publish before the relay steps in.
@@ -73,6 +73,30 @@ export class MessageEventPublisher implements OnModuleInit, OnModuleDestroy {
       );
     }
     return true;
+  }
+
+  // Best-effort and never rejects: the change is already stored. There is no outbox for
+  // changes, so if Kafka is down open clients see it only when they load the room again.
+  async publishChange(messageId: number, roomId: number): Promise<void> {
+    const event: MessageChangedEvent = {
+      type: 'message.changed',
+      messageId,
+      roomId,
+    };
+    try {
+      await lastValueFrom(
+        this.kafkaClient.emit(MESSAGE_CREATED_TOPIC, {
+          key: String(roomId),
+          value: event,
+        }),
+        { defaultValue: undefined },
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Publishing the change of message ${messageId} failed`,
+        error instanceof Error ? error.stack : String(error),
+      );
+    }
   }
 
   async relayPending(): Promise<void> {

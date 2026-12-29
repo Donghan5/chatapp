@@ -1,0 +1,13 @@
+.icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.muted {
+  color: var(--ink-secondary);
+}
+
+.read {
+  color: var(--read-tick);
+}
