@@ -1,10 +1,15 @@
-import { PartialType } from '@nestjs/mapped-types';
-import { CreateFriendDto } from './create-friend.dto';
+import { IsIn } from 'class-validator';
 import { FriendStatus } from '../entities/friend.entity';
-import { IsEnum, IsNotEmpty } from 'class-validator';
 
-export class UpdateFriendDto extends PartialType(CreateFriendDto) {
-    @IsNotEmpty()
-	@IsEnum(FriendStatus)
-	status: FriendStatus;
+export const FRIEND_REQUEST_RESPONSE_STATUSES = [
+  FriendStatus.ACCEPTED,
+  FriendStatus.REJECTED,
+] as const;
+
+export type FriendRequestResponseStatus =
+  (typeof FRIEND_REQUEST_RESPONSE_STATUSES)[number];
+
+export class UpdateFriendDto {
+  @IsIn(FRIEND_REQUEST_RESPONSE_STATUSES)
+  status: FriendRequestResponseStatus;
 }

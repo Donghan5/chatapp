@@ -1,6 +1,16 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { CreateFriendDto } from './dto/create-friend.dto';
-import { UpdateFriendDto } from './dto/update-friend.dto';
+import {
+  FRIEND_REQUEST_RESPONSE_STATUSES,
+  FriendRequestResponseStatus,
+  UpdateFriendDto,
+} from './dto/update-friend.dto';
 import { FriendStatus } from './entities/friend.entity';
 import { UsersService } from '../users/users.service';
 import { Repository } from 'typeorm';
@@ -104,9 +114,13 @@ export class FriendsService {
         return formattedFriends;
     }
 
-    async updateStatus(id: number, userId: number, updateFriendDto: UpdateFriendDto) {
+    async updateStatus(requestId: number, responderId: number, updateFriendDto: UpdateFriendDto) {
+        if (!FRIEND_REQUEST_RESPONSE_STATUSES.includes(updateFriendDto.status)) {
+            throw new BadRequestException('Invalid friend request response status');
+        }
+
         const friendRequest = await this.friendRepository.findOne({
-            where: { id },
+            where: { id: requestId },
             relations: ['recipient'],
         });
 
@@ -114,22 +128,36 @@ export class FriendsService {
             throw new NotFoundException('Friend request not found');
         }
 
-        if (updateFriendDto.status === FriendStatus.ACCEPTED && friendRequest.recipient.id !== userId) {
-            throw new BadRequestException('You can only accept requests sent to you');
+        if (friendRequest.recipient.id !== responderId) {
+            throw new ForbiddenException('You can only respond to friend requests sent to you');
         }
 
-        if (updateFriendDto.status === FriendStatus.REJECTED && friendRequest.recipient.id !== userId) {
-            throw new BadRequestException('You can only reject requests sent to you');
+        if (friendRequest.status !== FriendStatus.PENDING) {
+            throw new ConflictException('Friend request has already been processed');
         }
 
+        return this.applyFriendRequestResponse(friendRequest, responderId, updateFriendDto.status);
+    }
 
-        friendRequest.status = updateFriendDto.status;
+    private async applyFriendRequestResponse(
+        friendRequest: Friend,
+        responderId: number,
+        status: FriendRequestResponseStatus,
+    ): Promise<Friend> {
+        const matchedAt = status === FriendStatus.ACCEPTED ? new Date() : null;
 
-        if (updateFriendDto.status === FriendStatus.ACCEPTED) {
-            friendRequest.matchedAt = new Date();
+        const result = await this.friendRepository.update(
+            { id: friendRequest.id, recipient: { id: responderId }, status: FriendStatus.PENDING },
+            { status, matchedAt },
+        );
+
+        if (!result.affected) {
+            throw new ConflictException('Friend request has already been processed');
         }
 
-        return await this.friendRepository.save(friendRequest);
+        friendRequest.status = status;
+        friendRequest.matchedAt = matchedAt;
+        return friendRequest;
     }
 
     async remove(id: number, userId: number) {

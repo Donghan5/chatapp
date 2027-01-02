@@ -32,6 +32,6 @@ export class Friend {
     @CreateDateColumn({ name: 'created_at' })
     createdAt: Date;
 
-    @Column({ name: 'matched_at', nullable: true })
-    matchedAt: Date;
+    @Column({ name: 'matched_at', type: 'timestamp', nullable: true })
+    matchedAt: Date | null;
 }
