@@ -28,7 +28,7 @@ Items come from code inspection; issues reproduced with tests are marked accordi
 
 ## M1. Security Baseline
 
-- [ ] Fix friend request status authorization. Anyone can currently set `PENDING` or `BLOCKED` without a participant check (`friends.service.ts` `updateStatus`).
+- [x] Fix friend request status authorization. Restrict `PATCH /api/friends/request/:id` to `ACCEPTED`/`REJECTED` by the pending request's recipient with atomic conditional updates (`friends.service.ts` `updateStatus`).
 - [ ] Add rate limiting to login, signup, and message sending, and enforce a maximum message length.
 - [ ] Switch to short-lived access tokens with rotating refresh tokens in `httpOnly` cookies.
 - [ ] Add password reset and email verification.

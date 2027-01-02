@@ -8,6 +8,7 @@ import { DataSourceOptions } from 'typeorm';
 import { AuthModule } from '../../src/auth/auth.module';
 import { ChatModule } from '../../src/chat/chat.module';
 import { ChatRoomModule } from '../../src/chat-rooms/chat-rooms.module';
+import { FriendsModule } from '../../src/friends/friends.module';
 import { MessageModule } from '../../src/messages/messages.module';
 import { UsersModule } from '../../src/users/users.module';
 import { createBroadcastConsumerGroupId } from '../../src/chat/chat-events';
@@ -46,6 +47,7 @@ export async function startChatInstance(
       }),
       AuthModule,
       UsersModule,
+      FriendsModule,
       ChatRoomModule,
       MessageModule,
       ChatModule,

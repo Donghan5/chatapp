@@ -1,7 +1,14 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { FriendsService } from './friends.service';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Friend, FriendStatus } from './entities/friend.entity';
+import { FRIEND_REQUEST_RESPONSE_STATUSES } from './dto/update-friend.dto';
 import { UsersService } from '../users/users.service';
 
 
@@ -14,6 +21,7 @@ describe('FriendsService', () => {
     findOne: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
+    update: jest.fn(),
     remove: jest.fn(),
   };
 
@@ -190,40 +198,148 @@ describe('FriendsService', () => {
 
 
   describe('updateStatus', () => {
-    it('should update friend request successfully', async () => {
+    it('accepts a pending request as the recipient and sets matchedAt', async () => {
       const mockRequest = {
         id: 1,
-        status: 'PENDING',
-        recipient: { id: 1 },
+        status: FriendStatus.PENDING,
+        recipient: { id: 2 },
+        matchedAt: null,
       };
-      
       mockFriendRepository.findOne.mockResolvedValue(mockRequest);
-      mockFriendRepository.save.mockImplementation((request) => Promise.resolve(request));
-    
-      const result = await service.updateStatus(1, 1, { status: 'REJECTED' as any });
+      mockFriendRepository.update.mockResolvedValue({ affected: 1 });
 
-      expect(result.status).toBe('REJECTED');
+      const result = await service.updateStatus(1, 2, { status: FriendStatus.ACCEPTED });
+
+      expect(mockFriendRepository.update).toHaveBeenCalledWith(
+        { id: 1, recipient: { id: 2 }, status: FriendStatus.PENDING },
+        { status: FriendStatus.ACCEPTED, matchedAt: expect.any(Date) },
+      );
+      expect(result.status).toBe(FriendStatus.ACCEPTED);
+      expect(result.matchedAt).toBeInstanceOf(Date);
     });
 
-    it('should throw NotFoundExecption when request not found', async() => {
+    it('rejects a pending request as the recipient without setting matchedAt', async () => {
+      const mockRequest = {
+        id: 1,
+        status: FriendStatus.PENDING,
+        recipient: { id: 2 },
+        matchedAt: null,
+      };
+      mockFriendRepository.findOne.mockResolvedValue(mockRequest);
+      mockFriendRepository.update.mockResolvedValue({ affected: 1 });
+
+      const result = await service.updateStatus(1, 2, { status: FriendStatus.REJECTED });
+
+      expect(mockFriendRepository.update).toHaveBeenCalledWith(
+        { id: 1, recipient: { id: 2 }, status: FriendStatus.PENDING },
+        { status: FriendStatus.REJECTED, matchedAt: null },
+      );
+      expect(result.status).toBe(FriendStatus.REJECTED);
+      expect(result.matchedAt).toBeNull();
+    });
+
+    it('clears stale matchedAt when rejecting a pending request', async () => {
+      const mockRequest = {
+        id: 1,
+        status: FriendStatus.PENDING,
+        recipient: { id: 2 },
+        matchedAt: new Date(),
+      };
+      mockFriendRepository.findOne.mockResolvedValue(mockRequest);
+      mockFriendRepository.update.mockResolvedValue({ affected: 1 });
+
+      const result = await service.updateStatus(1, 2, { status: FriendStatus.REJECTED });
+
+      expect(mockFriendRepository.update).toHaveBeenCalledWith(
+        { id: 1, recipient: { id: 2 }, status: FriendStatus.PENDING },
+        { status: FriendStatus.REJECTED, matchedAt: null },
+      );
+      expect(result.matchedAt).toBeNull();
+    });
+
+    it('throws NotFoundException when the request does not exist', async () => {
       mockFriendRepository.findOne.mockResolvedValue(null);
 
       await expect(
-        service.updateStatus(999, 1, { status: 'ACCEPTED' as any }),
-      ).rejects.toThrow('Friend request not found');
+        service.updateStatus(999, 2, { status: FriendStatus.ACCEPTED }),
+      ).rejects.toThrow(NotFoundException);
+      expect(mockFriendRepository.update).not.toHaveBeenCalled();
     });
 
-    it('should throw error when trying to accept request not sent to you', async() => {
-      const mockRequest = {
+    it.each(FRIEND_REQUEST_RESPONSE_STATUSES)(
+      'throws ForbiddenException when requester or stranger submits %s',
+      async (status) => {
+        mockFriendRepository.findOne.mockResolvedValue({
+          id: 1,
+          status: FriendStatus.PENDING,
+          recipient: { id: 2 },
+        });
+
+        await expect(service.updateStatus(1, 1, { status })).rejects.toThrow(
+          ForbiddenException,
+        );
+        await expect(service.updateStatus(1, 3, { status })).rejects.toThrow(
+          ForbiddenException,
+        );
+        expect(mockFriendRepository.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('throws ForbiddenException for an unrelated user even on an already resolved request', async () => {
+      mockFriendRepository.findOne.mockResolvedValue({
         id: 1,
-        status: 'PENDING',
+        status: FriendStatus.ACCEPTED,
         recipient: { id: 2 },
-      };
-      mockFriendRepository.findOne.mockResolvedValue(mockRequest);
+      });
 
       await expect(
-        service.updateStatus(1, 1, { status: 'ACCEPTED' as any }),
-      ).rejects.toThrow('You can only accept requests sent to you');
+        service.updateStatus(1, 3, { status: FriendStatus.REJECTED }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockFriendRepository.update).not.toHaveBeenCalled();
+    });
+
+    it.each([FriendStatus.PENDING, FriendStatus.BLOCKED, 'INVALID'])(
+      'throws BadRequestException for disallowed status %s',
+      async (status) => {
+        await expect(
+          service.updateStatus(1, 2, { status: status as any }),
+        ).rejects.toThrow(BadRequestException);
+        expect(mockFriendRepository.findOne).not.toHaveBeenCalled();
+        expect(mockFriendRepository.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([FriendStatus.ACCEPTED, FriendStatus.REJECTED, FriendStatus.BLOCKED])(
+      'throws ConflictException when recipient responds to an already %s request',
+      async (existingStatus) => {
+        mockFriendRepository.findOne.mockResolvedValue({
+          id: 1,
+          status: existingStatus,
+          recipient: { id: 2 },
+        });
+
+        await expect(
+          service.updateStatus(1, 2, { status: FriendStatus.ACCEPTED }),
+        ).rejects.toThrow(ConflictException);
+        expect(mockFriendRepository.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('throws ConflictException when a concurrent response wins the conditional update', async () => {
+      const mockRequest = {
+        id: 1,
+        status: FriendStatus.PENDING,
+        recipient: { id: 2 },
+        matchedAt: null,
+      };
+      mockFriendRepository.findOne.mockResolvedValue(mockRequest);
+      mockFriendRepository.update.mockResolvedValue({ affected: 0 });
+
+      await expect(
+        service.updateStatus(1, 2, { status: FriendStatus.ACCEPTED }),
+      ).rejects.toThrow(ConflictException);
+      expect(mockRequest.status).toBe(FriendStatus.PENDING);
+      expect(mockRequest.matchedAt).toBeNull();
     });
   });
 

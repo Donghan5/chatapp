@@ -2,20 +2,28 @@ import { useState, useEffect, useCallback, type Dispatch, type SetStateAction } 
 import { friendsApi, FriendStatus, FriendRequest } from "../api/friendsApi";
 import { User } from "@chatapp/common-types";
 
+const isStaleFriendRequestError = (error: unknown): boolean => {
+  const status = (error as { response?: { status?: number } })?.response?.status;
+  return status === 404 || status === 409;
+};
+
 const runFriendAction = async (
   action: () => Promise<void>,
   errorMessage: string,
-  rethrow = false,
+  options?: { rethrow?: boolean; onStale?: () => Promise<void> },
 ) => {
   try {
     await action();
   } catch (error) {
     console.error(errorMessage, error);
-    if (rethrow) throw error;
+    if (options?.onStale && isStaleFriendRequestError(error)) {
+      await options.onStale();
+    }
+    if (options?.rethrow) throw error;
   }
 };
 
-const createFriendActions = (
+export const createFriendActions = (
   reload: () => Promise<void>,
   setReceivedRequests: Dispatch<SetStateAction<FriendRequest[]>>,
   setSentRequests: Dispatch<SetStateAction<FriendRequest[]>>,
@@ -24,17 +32,17 @@ const createFriendActions = (
     runFriendAction(async () => {
       await friendsApi.sendRequest(userId);
       await reload();
-    }, "Failed to send friend request", true),
+    }, "Failed to send friend request", { rethrow: true }),
   acceptRequest: (requestId: number) =>
     runFriendAction(async () => {
       await friendsApi.respondToRequest(requestId, FriendStatus.ACCEPTED);
       await reload();
-    }, "Failed to accept request"),
+    }, "Failed to accept request", { onStale: reload }),
   rejectRequest: (requestId: number) =>
     runFriendAction(async () => {
       await friendsApi.respondToRequest(requestId, FriendStatus.REJECTED);
       setReceivedRequests((prev) => prev.filter((r) => r.id !== requestId));
-    }, "Failed to reject request"),
+    }, "Failed to reject request", { onStale: reload }),
   cancelRequest: (requestId: number) =>
     runFriendAction(async () => {
       await friendsApi.removeFriend(requestId);
